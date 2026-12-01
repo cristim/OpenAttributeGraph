@@ -264,6 +264,18 @@ OAGAttribute OAGGraphCreateAttribute(long index, const void *body, const void * 
 const OAGValue OAGGraphGetValue(OAGAttribute attribute, OAGValueOptions options, OAGTypeID type) {
     pthread_mutex_lock(&attributeLock);
     auto *entry = findAttribute(attribute);
+    // An indirect attribute with a dependency (OAGGraphSetIndirectDependency, as AnyGesture and AnyView set) is read
+    // after the dependency is evaluated: the dependency's rule attaches the child outputs as the attribute's source.
+    // Without this the attribute keeps its default source, and an AnyGesture never instantiates its gesture.
+    if (entry != nullptr && entry->storage == nullptr && entry->dependency != OAGAttributeNil) {
+        const OAGAttribute dependency = entry->dependency;
+        auto *dependencyEntry = findAttribute(dependency);
+        const OAGTypeID dependencyType = dependencyEntry != nullptr ? reinterpret_cast<OAGTypeID>(dependencyEntry->type) : nullptr;
+        pthread_mutex_unlock(&attributeLock);
+        OAGGraphGetValue(dependency, options, dependencyType);
+        pthread_mutex_lock(&attributeLock);
+        entry = findAttribute(attribute);
+    }
     const OAGAttribute parent = entry != nullptr ? entry->parent : OAGAttributeNil;
     const uint64_t offset = entry != nullptr ? entry->offset : 0;
     if (parent != OAGAttributeNil) {
