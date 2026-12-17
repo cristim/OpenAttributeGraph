@@ -60,6 +60,7 @@ struct StoredAttribute {
     OAGSubgraphRef subgraph;
     OAGGraphRef graph;
     StoredAttribute *next;
+    OAGAttribute defaultSource = OAGAttributeNil;
 };
 
 pthread_mutex_t attributeLock = PTHREAD_MUTEX_INITIALIZER;
@@ -97,7 +98,8 @@ void invalidateObservers(StoredAttribute *source) {
     }
 }
 
-OAGAttribute create_offset_attribute(OAGAttribute attribute, uint64_t offset, std::optional<uint64_t> size) {
+OAGAttribute create_offset_attribute(OAGAttribute attribute, uint64_t offset, std::optional<uint64_t> size,
+                                     OAGAttribute defaultSource = OAGAttributeNil) {
     pthread_mutex_lock(&attributeLock);
     if (findAttribute(attribute) == nullptr) {
         pthread_mutex_unlock(&attributeLock);
@@ -105,7 +107,7 @@ OAGAttribute create_offset_attribute(OAGAttribute attribute, uint64_t offset, st
     }
     auto *entry = new StoredAttribute{nextAttributeID, nullptr, nullptr, false, 0,
                                       nullptr, nullptr, false, false, attribute, OAGAttributeNil, offset,
-                                      0, nullptr, nullptr, nullptr, attributes};
+                                      0, nullptr, nullptr, nullptr, attributes, defaultSource};
     nextAttributeID += 4;
     attributes = entry;
     pthread_mutex_unlock(&attributeLock);
@@ -123,7 +125,7 @@ OAGAttribute OAGGraphCreateOffsetAttribute2(OAGAttribute attribute, long offset,
 
 namespace {
 OAGAttribute create_indirect_attribute(OAGAttribute attribute, std::optional<uint64_t> size) {
-    return create_offset_attribute(attribute, 0, size);
+    return create_offset_attribute(attribute, 0, size, attribute);
 }
 }
 
@@ -217,7 +219,11 @@ OAGAttribute OAGGraphGetIndirectAttribute(OAGAttribute attribute) {
 void OAGGraphSetIndirectAttribute(OAGAttribute attribute1, OAGAttribute attribute2) {
     pthread_mutex_lock(&attributeLock);
     auto *entry = findAttribute(attribute1);
-    if (entry != nullptr && entry->storage == nullptr) entry->parent = attribute2;
+    if (entry != nullptr && entry->storage == nullptr) {
+        // A detached indirect attribute reads its original source. SwiftUI uses
+        // that source for default layout and preference values between children.
+        entry->parent = attribute2 == OAGAttributeNil ? entry->defaultSource : attribute2;
+    }
     pthread_mutex_unlock(&attributeLock);
 }
 
@@ -311,10 +317,10 @@ const OAGValue OAGGraphGetValue(OAGAttribute attribute, OAGValueOptions options,
     // field's metadata (for example ReferenceDateModifier as Date?). Keep the
     // allocation bound even when the metadata identities differ.
     const auto *requestedType = reinterpret_cast<const OAG::swift::metadata *>(type);
-    const bool compatibleType = entry != nullptr && requestedType != nullptr &&
+    const bool compatibleType = entry != nullptr && entry->hasValue && entry->type != nullptr && requestedType != nullptr &&
         (entry->type == requestedType ||
          requestedType->getValueWitnesses()->getStride() <= entry->type->getValueWitnesses()->getStride());
-    const void *value = entry != nullptr && entry->hasValue && compatibleType ? entry->storage : nullptr;
+    const void *value = compatibleType ? entry->storage : nullptr;
     OAGChangedValueFlags flags = static_cast<OAGChangedValueFlags>(0);
     if (value != nullptr && updatingAttribute != OAGAttributeNil && updatingAttribute != attribute) {
         auto **cursor = &entry->observers;
