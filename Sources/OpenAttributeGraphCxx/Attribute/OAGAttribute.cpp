@@ -22,6 +22,8 @@ extern "C" void OAGSwiftUpdateRule(long index, void *body, OAGAttribute attribut
 
 namespace {
 thread_local OAGAttribute updatingAttribute = OAGAttributeNil;
+// The rule being updated was evaluated before and is evaluated again because an input of it changed.
+thread_local bool updatingAttributeWasStale = false;
 }
 
 OAGAttribute OAGGraphGetCurrentAttribute(void) {
@@ -36,9 +38,11 @@ extern "C" OAGAttribute OAGGraphExchangeUpdatingAttribute(OAGAttribute attribute
     return previous;
 }
 
+// True while a rule that has a value from an earlier evaluation is evaluated again because an input changed. Rules
+// read it (with `changed` and `hasValue`) to decide whether to redo their work, including work that depends on state
+// the graph does not see, such as the boxes of dynamic properties.
 bool OAGGraphCurrentAttributeWasModified(void) {
-    // TODO
-    return false;
+    return updatingAttributeWasStale;
 }
 
 namespace {
@@ -322,6 +326,7 @@ const OAGValue OAGGraphGetValue(OAGAttribute attribute, OAGValueOptions options,
     }
     const bool needsUpdate = entry != nullptr && (!entry->hasValue || entry->needsEvaluation) &&
                              entry->ruleIndex != 0 && entry->body != nullptr && !entry->updating;
+    const bool wasStale = needsUpdate && entry->hasValue;
     if (needsUpdate) {
         entry->updating = true;
         entry->needsEvaluation = false;
@@ -329,9 +334,12 @@ const OAGValue OAGGraphGetValue(OAGAttribute attribute, OAGValueOptions options,
     pthread_mutex_unlock(&attributeLock);
     if (needsUpdate) {
         const OAGAttribute previous = updatingAttribute;
+        const bool previousWasStale = updatingAttributeWasStale;
         updatingAttribute = attribute;
+        updatingAttributeWasStale = wasStale;
         OAGSwiftUpdateRule(entry->ruleIndex, entry->body, attribute);
         updatingAttribute = previous;
+        updatingAttributeWasStale = previousWasStale;
         pthread_mutex_lock(&attributeLock);
         entry->updating = false;
         pthread_mutex_unlock(&attributeLock);
