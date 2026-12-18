@@ -49,9 +49,10 @@ struct StoredAttribute {
     void *body;
     const OAG::swift::metadata *bodyType;
     bool updating;
-    // A rule attribute is evaluated by its first read even if a value was set on it before (as the conditional
-    // views' UnwrapConditional does with its initial value): that evaluation is what registers its inputs.
-    bool needsFirstEvaluation;
+    // Rules must evaluate on first read and after inputs change. Their initialized
+    // output remains available during evaluation, including when a stateful rule
+    // compares with or keeps its previous output.
+    bool needsEvaluation;
     OAGAttribute parent;
     OAGAttribute dependency;
     uint64_t offset;
@@ -89,10 +90,7 @@ void invalidateObservers(StoredAttribute *source) {
         for (auto *observer = input->observers; observer != nullptr; observer = observer->next) {
             auto *rule = findAttribute(observer->owner);
             if (rule == nullptr || rule->updating) continue;
-            if (rule->hasValue) {
-                rule->type->vw_destroy(reinterpret_cast<swift::OpaqueValue *>(rule->storage));
-                rule->hasValue = false;
-            }
+            rule->needsEvaluation = true;
             pending.push_back(rule->id);
         }
     }
@@ -295,11 +293,11 @@ const OAGValue OAGGraphGetValue(OAGAttribute attribute, OAGValueOptions options,
         const OAGValue base = OAGGraphGetValue(parent, options, parentType);
         return {base.value != nullptr ? static_cast<const char *>(base.value) + offset : nullptr, base.flags};
     }
-    const bool needsUpdate = entry != nullptr && (!entry->hasValue || entry->needsFirstEvaluation) &&
+    const bool needsUpdate = entry != nullptr && (!entry->hasValue || entry->needsEvaluation) &&
                              entry->ruleIndex != 0 && entry->body != nullptr && !entry->updating;
     if (needsUpdate) {
         entry->updating = true;
-        entry->needsFirstEvaluation = false;
+        entry->needsEvaluation = false;
     }
     pthread_mutex_unlock(&attributeLock);
     if (needsUpdate) {
@@ -378,8 +376,14 @@ const OAGValue OAGGraphGetInputValue(OAGAttribute attribute, OAGAttribute inputA
 }
 
 const void * _Nullable OAGGraphGetOutputValue(OAGTypeID type) {
-    // TODO
-    return nullptr;
+    // The output of the rule being evaluated: its value from the previous evaluation, if it has one.
+    if (updatingAttribute == OAGAttributeNil) return nullptr;
+    pthread_mutex_lock(&attributeLock);
+    auto *entry = findAttribute(updatingAttribute);
+    const void *value = entry != nullptr && entry->hasValue && reinterpret_cast<OAGTypeID>(entry->type) == type
+        ? entry->storage : nullptr;
+    pthread_mutex_unlock(&attributeLock);
+    return value;
 }
 
 void OAGGraphSetOutputValue(const void *value, const OAGTypeID type) {
