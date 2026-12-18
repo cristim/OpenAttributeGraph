@@ -74,6 +74,18 @@ StoredAttribute *findAttribute(OAGAttribute id) {
     return nullptr;
 }
 
+// Called with attributeLock held.
+ObservedGeneration *findOrAddObserver(StoredAttribute *input, OAGAttribute owner) {
+    auto **cursor = &input->observers;
+    while (*cursor != nullptr && (*cursor)->owner != owner) {
+        cursor = &(*cursor)->next;
+    }
+    if (*cursor == nullptr) {
+        *cursor = new ObservedGeneration{owner, 0, nullptr};
+    }
+    return *cursor;
+}
+
 // Called with attributeLock held. A changed input makes every cached rule that
 // observed it stale, including rules that depend on those rules transitively.
 void invalidateObservers(StoredAttribute *source) {
@@ -153,7 +165,14 @@ void OAGGraphSetFlags(OAGAttribute attribute, OAGAttributeFlags flags) {
 void OAGGraphAddInput(OAGAttribute attribute1, OAGAttribute attribute2, OAGInputOptions options, long token) {
     const OAG::AttributeID id = OAG::AttributeID(attribute1);
     id.checkIsDirect();
-    // TODO: data/table
+    // The rule depends on the input even if it never reads it (an explicit input is a signal): a change of the
+    // input makes the rule stale like a read dependency does.
+    pthread_mutex_lock(&attributeLock);
+    auto *input = findAttribute(attribute2);
+    if (input != nullptr && findAttribute(attribute1) != nullptr) {
+        findOrAddObserver(input, attribute1);
+    }
+    pthread_mutex_unlock(&attributeLock);
 }
 
 const OAGAttributeInfo OAGGraphGetAttributeInfo(OAGAttribute attribute) {
@@ -323,15 +342,9 @@ const OAGValue OAGGraphGetValue(OAGAttribute attribute, OAGValueOptions options,
     const void *value = compatibleType ? entry->storage : nullptr;
     OAGChangedValueFlags flags = static_cast<OAGChangedValueFlags>(0);
     if (value != nullptr && updatingAttribute != OAGAttributeNil && updatingAttribute != attribute) {
-        auto **cursor = &entry->observers;
-        while (*cursor != nullptr && (*cursor)->owner != updatingAttribute) {
-            cursor = &(*cursor)->next;
-        }
-        if (*cursor == nullptr) {
-            *cursor = new ObservedGeneration{updatingAttribute, 0, nullptr};
-        }
-        if ((*cursor)->generation != entry->generation) {
-            (*cursor)->generation = entry->generation;
+        ObservedGeneration *observer = findOrAddObserver(entry, updatingAttribute);
+        if (observer->generation != entry->generation) {
+            observer->generation = entry->generation;
             flags = OAGChangedValueFlagsChanged;
         }
     }
