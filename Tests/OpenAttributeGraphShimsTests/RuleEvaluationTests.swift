@@ -11,6 +11,7 @@ private final class Log {
     var attributes: [AnyAttribute] = []
     var threads: [pthread_t] = []
     var evaluations = 0
+    var wasModified: [Bool] = []
 }
 
 private struct IncrementRule: StatefulRule {
@@ -22,6 +23,18 @@ private struct IncrementRule: StatefulRule {
     mutating func updateValue() {
         log.previousValues.append(hasValue ? value : nil)
         value = source + 1
+    }
+}
+
+private struct WasModifiedRule: StatefulRule {
+    typealias Value = Int
+
+    @Attribute var source: Int
+    let log: Log
+
+    mutating func updateValue() {
+        log.wasModified.append(AnyAttribute.currentWasModified)
+        value = source
     }
 }
 
@@ -215,6 +228,24 @@ struct RuleEvaluationTests {
             signal.invalidateValue()
             #expect(rule.value == 2)
             #expect(log.evaluations == 2)
+        }
+    }
+
+    @Test
+    func currentWasModifiedIsSetWhenAnEvaluatedRuleIsStale() {
+        let graph = Graph()
+        let subgraph = Subgraph(graph: graph)
+        subgraph.apply {
+            let log = Log()
+            let source = Attribute(value: 1)
+            let rule = Attribute(WasModifiedRule(source: source, log: log))
+            #expect(rule.value == 1)
+            #expect(rule.value == 1)
+            source.value = 2
+            #expect(rule.value == 2)
+
+            // The first evaluation has no earlier value to be stale; the one after the input changed does.
+            #expect(log.wasModified == [false, true])
         }
     }
 }
