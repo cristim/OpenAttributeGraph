@@ -74,6 +74,16 @@ struct StoredAttribute {
     OAGGraphRef graph;
     StoredAttribute *next;
     OAGAttribute defaultSource = OAGAttributeNil;
+    // The flags set with OAGGraphSetFlags (SwiftUI marks attributes as transactional, removable, ...).
+    uint8_t flags = 0;
+    // The rule ran since the attribute was created or its value was last invalidated, whether or not it produced a
+    // value (a rule with an empty value type never does). Together with needsEvaluation it tells a subgraph update
+    // which flagged attributes still have to run.
+    bool evaluated = false;
+    // The subgraph of the attribute was invalidated: the attribute no longer takes part in subgraph updates.
+    bool subgraphInvalid = false;
+    // What OAGGraphGetAttributeInfo hands out; created on first use and kept for the life of the attribute.
+    OAGAttributeType *typeInfo = nullptr;
 };
 
 pthread_mutex_t attributeLock = PTHREAD_MUTEX_INITIALIZER;
@@ -85,6 +95,34 @@ StoredAttribute *findAttribute(OAGAttribute id) {
         if (entry->id == id) return entry;
     }
     return nullptr;
+}
+
+// A value taken out of an attribute to be destroyed once attributeLock is released: destroying a value can run
+// arbitrary deinitializers (releasing a Swift object whose deinit invalidates a subgraph, for one), and those use the
+// graph, so they must not run under the lock.
+struct TakenValue {
+    const OAG::swift::metadata *type = nullptr;
+    void *buffer = nullptr;
+    void destroy() {
+        if (buffer == nullptr) return;
+        type->vw_destroy(reinterpret_cast<swift::OpaqueValue *>(buffer));
+        free(buffer);
+        buffer = nullptr;
+    }
+};
+
+// Called with attributeLock held. Moves the value of the attribute out (the attribute has no value afterwards).
+TakenValue take_value_locked(StoredAttribute *entry) {
+    TakenValue taken;
+    if (!entry->hasValue) return taken;
+    const size_t size = std::max<size_t>(entry->type->getValueWitnesses()->getStride(), 1);
+    taken.type = entry->type;
+    taken.buffer = malloc(size);
+    if (taken.buffer == nullptr) OAG::precondition_failure("attribute value allocation failure");
+    entry->type->vw_initializeWithTake(reinterpret_cast<swift::OpaqueValue *>(taken.buffer),
+                                       reinterpret_cast<swift::OpaqueValue *>(entry->storage));
+    entry->hasValue = false;
+    return taken;
 }
 
 // Called with attributeLock held.
@@ -162,14 +200,56 @@ OAGAttribute OAGGraphCreateIndirectAttribute2(OAGAttribute attribute, uint64_t s
 OAGAttributeFlags OAGGraphGetFlags(OAGAttribute attribute) {
     const OAG::AttributeID id = OAG::AttributeID(attribute);
     id.checkIsDirect();
-    // TODO: data/table
-    return OAGAttributeFlagsNone;
+    pthread_mutex_lock(&attributeLock);
+    auto *entry = findAttribute(attribute);
+    const uint8_t flags = entry != nullptr ? entry->flags : 0;
+    pthread_mutex_unlock(&attributeLock);
+    return static_cast<OAGAttributeFlags>(flags);
 }
 
 void OAGGraphSetFlags(OAGAttribute attribute, OAGAttributeFlags flags) {
     const OAG::AttributeID id = OAG::AttributeID(attribute);
     id.checkIsDirect();
-    // TODO: data/table
+    pthread_mutex_lock(&attributeLock);
+    auto *entry = findAttribute(attribute);
+    if (entry != nullptr) entry->flags = static_cast<uint8_t>(flags);
+    pthread_mutex_unlock(&attributeLock);
+}
+
+// The attributes that subgraph updates, applies and dirty checks work on (see OAGSubgraph.cpp).
+std::vector<OAGAttribute> OAGAttributesOfSubgraphs(const std::vector<OAGSubgraphRef> &subgraphs, OAGAttributeFlags flags,
+                                                   bool onlyDirty) {
+    std::vector<OAGAttribute> result;
+    pthread_mutex_lock(&attributeLock);
+    for (auto *entry = attributes; entry != nullptr; entry = entry->next) {
+        if (entry->subgraph == nullptr || entry->subgraphInvalid || (entry->flags & flags) == 0) continue;
+        if (std::find(subgraphs.begin(), subgraphs.end(), entry->subgraph) == subgraphs.end()) continue;
+        if (onlyDirty) {
+            const bool isRule = entry->ruleIndex != 0 && entry->body != nullptr;
+            if (!isRule || entry->updating || (entry->evaluated && !entry->needsEvaluation)) continue;
+        }
+        result.push_back(entry->id);
+    }
+    pthread_mutex_unlock(&attributeLock);
+    // The list is newest first; evaluate in creation order, as inputs are created before the rules that read them.
+    std::reverse(result.begin(), result.end());
+    return result;
+}
+
+void OAGAttributesInvalidateSubgraph(OAGSubgraphRef subgraph) {
+    pthread_mutex_lock(&attributeLock);
+    for (auto *entry = attributes; entry != nullptr; entry = entry->next) {
+        if (entry->subgraph == subgraph) entry->subgraphInvalid = true;
+    }
+    pthread_mutex_unlock(&attributeLock);
+}
+
+OAGTypeID OAGAttributeValueType(OAGAttribute attribute) {
+    pthread_mutex_lock(&attributeLock);
+    auto *entry = findAttribute(attribute);
+    const OAGTypeID type = entry != nullptr ? reinterpret_cast<OAGTypeID>(entry->type) : nullptr;
+    pthread_mutex_unlock(&attributeLock);
+    return type;
 }
 
 void OAGGraphAddInput(OAGAttribute attribute1, OAGAttribute attribute2, OAGInputOptions options, long token) {
@@ -188,8 +268,22 @@ void OAGGraphAddInput(OAGAttribute attribute1, OAGAttribute attribute2, OAGInput
 const OAGAttributeInfo OAGGraphGetAttributeInfo(OAGAttribute attribute) {
     const OAG::AttributeID id = OAG::AttributeID(attribute);
     id.checkIsDirect();
-    // TODO
-    return { nullptr, nullptr };
+    pthread_mutex_lock(&attributeLock);
+    auto *entry = findAttribute(attribute);
+    if (entry == nullptr) {
+        pthread_mutex_unlock(&attributeLock);
+        return { nullptr, nullptr };
+    }
+    if (entry->typeInfo == nullptr) {
+        // The body type is the rule's; an attribute that has no rule is its own body (the value it stores).
+        auto *info = static_cast<OAGAttributeType *>(calloc(1, sizeof(OAGAttributeType)));
+        info->self_id = reinterpret_cast<OAGTypeID>(entry->bodyType != nullptr ? entry->bodyType : entry->type);
+        info->value_id = reinterpret_cast<OAGTypeID>(entry->type);
+        entry->typeInfo = info;
+    }
+    const OAGAttributeInfo info = { entry->typeInfo, entry->body != nullptr ? entry->body : entry->storage };
+    pthread_mutex_unlock(&attributeLock);
+    return info;
 }
 
 void OAGGraphMutateAttribute(OAGAttribute attribute,
@@ -209,13 +303,12 @@ void OAGGraphMutateAttribute(OAGAttribute attribute,
     function(context, entry->body);
     if (invalidating) {
         pthread_mutex_lock(&attributeLock);
-        if (entry->hasValue) {
-            entry->type->vw_destroy(reinterpret_cast<swift::OpaqueValue *>(entry->storage));
-            entry->hasValue = false;
-        }
+        TakenValue taken = take_value_locked(entry);
+        entry->evaluated = false;
         invalidateObservers(entry);
         const OAGGraphRef graph = entry->graph;
         pthread_mutex_unlock(&attributeLock);
+        taken.destroy();
         if (graph != nullptr && !graph->context.isInvalid() && updatingAttribute == OAGAttributeNil) {
             graph->context.notify_invalidation(attribute);
         }
@@ -342,6 +435,7 @@ const OAGValue OAGGraphGetValue(OAGAttribute attribute, OAGValueOptions options,
         updatingAttributeWasStale = previousWasStale;
         pthread_mutex_lock(&attributeLock);
         entry->updating = false;
+        entry->evaluated = true;
         pthread_mutex_unlock(&attributeLock);
     }
     pthread_mutex_lock(&attributeLock);
@@ -386,12 +480,20 @@ bool OAGGraphSetValue(OAGAttribute attribute, const void *value, OAGTypeID type)
     }
     auto *destination = reinterpret_cast<swift::OpaqueValue *>(entry->storage);
     auto *source = reinterpret_cast<swift::OpaqueValue *>(const_cast<void *>(value));
-    if (entry->hasValue) entry->type->vw_assignWithCopy(destination, source);
-    else entry->type->vw_initializeWithCopy(destination, source);
+    if (entry->hasValue && source == destination) {
+        ++entry->generation;
+        invalidateObservers(entry);
+        pthread_mutex_unlock(&attributeLock);
+        return true;
+    }
+    // Assigning is taking the old value out, copying the new one in and destroying the old one after the unlock.
+    TakenValue replaced = take_value_locked(entry);
+    entry->type->vw_initializeWithCopy(destination, source);
     entry->hasValue = true;
     ++entry->generation;
     invalidateObservers(entry);
     pthread_mutex_unlock(&attributeLock);
+    replaced.destroy();
     // No invalidation callback here: setting an input only dirties the rules that read it. The callback asks the host
     // for a new transaction, and GraphHost itself sets its transaction and transactionSeed attributes at the start of
     // every transaction, so notifying from here made each transaction schedule the next one forever (100% CPU).
@@ -454,13 +556,12 @@ void OAGGraphInvalidateValue(OAGAttribute attribute) {
         pthread_mutex_unlock(&attributeLock);
         return;
     }
-    if (entry->hasValue) {
-        entry->type->vw_destroy(reinterpret_cast<swift::OpaqueValue *>(entry->storage));
-        entry->hasValue = false;
-    }
+    TakenValue taken = take_value_locked(entry);
+    entry->evaluated = false;
     invalidateObservers(entry);
     const OAGGraphRef graph = entry->graph;
     pthread_mutex_unlock(&attributeLock);
+    taken.destroy();
     if (graph != nullptr && !graph->context.isInvalid() && updatingAttribute == OAGAttributeNil) {
         graph->context.notify_invalidation(attribute);
     }
