@@ -286,13 +286,13 @@ extension Attribute: CustomStringConvertible {
 extension Attribute {
     public init<R: Rule>(_ rule: R) where R.Value == Value {
         self = withUnsafePointer(to: rule) { pointer in
-            Attribute(body: pointer, value: nil) { R._update }
+            Attribute(body: pointer, value: nil, flags: R.flags) { R._update }
         }
     }
 
     public init<R: StatefulRule>(_ rule: R) where R.Value == Value {
         self = withUnsafePointer(to: rule) { pointer in
-            Attribute(body: pointer, value: nil) { R._update }
+            Attribute(body: pointer, value: nil, flags: R.flags) { R._update }
         }
     }
 }
