@@ -28,6 +28,14 @@ OAGAttribute OAGGraphGetCurrentAttribute(void) {
     return updatingAttribute;
 }
 
+// Used by the Swift side of this library (Graph.swift) when a rule runs through a main thread handler, possibly on
+// another thread: makes `attribute` the attribute being updated on the calling thread and returns the previous one.
+extern "C" OAGAttribute OAGGraphExchangeUpdatingAttribute(OAGAttribute attribute) {
+    const OAGAttribute previous = updatingAttribute;
+    updatingAttribute = attribute;
+    return previous;
+}
+
 bool OAGGraphCurrentAttributeWasModified(void) {
     // TODO
     return false;

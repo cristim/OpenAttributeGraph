@@ -7,6 +7,12 @@
 
 public import OpenAttributeGraphCxx
 
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
+
 extension Graph {
     public static func typeIndex(
         ctx: GraphContext,
@@ -18,6 +24,7 @@ extension Graph {
         let box = GraphRuleType(
             bodyType: Metadata(body).rawValue,
             valueType: valueType.rawValue,
+            flags: flags,
             update: update
         )
         // Swift metadata pointers are aligned; bit zero identifies a retained rule type.
@@ -28,11 +35,19 @@ extension Graph {
 private final class GraphRuleType {
     let bodyType: UnsafePointer<_Metadata>
     let valueType: UnsafePointer<_Metadata>
+    // The rule's type flags: `.mainThread` rules are evaluated through the graph's main thread handler.
+    let flags: _AttributeType.Flags
     let update: AttributeUpdateBlock
 
-    init(bodyType: UnsafePointer<_Metadata>, valueType: UnsafePointer<_Metadata>, update: @escaping AttributeUpdateBlock) {
+    init(
+        bodyType: UnsafePointer<_Metadata>,
+        valueType: UnsafePointer<_Metadata>,
+        flags: _AttributeType.Flags,
+        update: @escaping AttributeUpdateBlock
+    ) {
         self.bodyType = bodyType
         self.valueType = valueType
+        self.flags = flags
         self.update = update
     }
 }
@@ -53,8 +68,57 @@ func OAGSwiftRuleBodyMetadata(_ index: Int) -> UnsafeRawPointer {
 
 @_cdecl("OAGSwiftUpdateRule")
 func OAGSwiftUpdateRule(_ index: Int, _ body: UnsafeMutableRawPointer, _ attribute: UInt32) {
-    graphRuleType(index).update()(body, AnyAttribute(rawValue: attribute))
+    let rule = graphRuleType(index)
+    let attribute = AnyAttribute(rawValue: attribute)
+    guard rule.flags.contains(.mainThread),
+          let handler = MainThreadHandler.current,
+          handler.graph === attribute.graph else {
+        rule.update()(body, attribute)
+        return
+    }
+    // The handler decides where the closure runs, possibly on another thread. The closure must see the same
+    // graph update and the same updating attribute as the rule would have seen here.
+    let update = Graph.clearUpdate()
+    handler.run {
+        let outerUpdate = Graph.clearUpdate()
+        Graph.setUpdate(update)
+        let outerAttribute = OAGGraphExchangeUpdatingAttribute(attribute)
+        defer {
+            _ = OAGGraphExchangeUpdatingAttribute(outerAttribute)
+            Graph.setUpdate(outerUpdate)
+        }
+        rule.update()(body, attribute)
+    }
 }
+
+/// The handler installed by `Graph.withMainThreadHandler(_:do:)` on the current thread.
+private final class MainThreadHandler {
+    let graph: Graph
+    let run: (() -> Void) -> Void
+
+    init(graph: Graph, run: @escaping (() -> Void) -> Void) {
+        self.graph = graph
+        self.run = run
+    }
+
+    private static let key: pthread_key_t = {
+        var key = pthread_key_t()
+        pthread_key_create(&key, nil)
+        return key
+    }()
+
+    static var current: MainThreadHandler? {
+        get {
+            pthread_getspecific(key).map { Unmanaged<MainThreadHandler>.fromOpaque($0).takeUnretainedValue() }
+        }
+        set {
+            pthread_setspecific(key, newValue.map { Unmanaged.passUnretained($0).toOpaque() })
+        }
+    }
+}
+
+@_silgen_name("OAGGraphExchangeUpdatingAttribute")
+private func OAGGraphExchangeUpdatingAttribute(_ attribute: AnyAttribute) -> AnyAttribute
 
 @_silgen_name("OAGGraphSetInvalidationCallback")
 private func OAGGraphSetInvalidationCallback(
@@ -94,9 +158,19 @@ extension Graph {
         OAGGraphSetUpdateCallback(graph: self, callback)
     }
 
-    public func withMainThreadHandler(_: (() -> Void) -> Void, do: () -> Void) {
-        // TODO: OAGGraphWithMainThreadHandler
-        preconditionFailure("TODO")
+    /// Runs `body` with `handler` installed on the current thread.
+    ///
+    /// While it is installed, every rule of this graph that is flagged `.mainThread` and evaluated on this thread
+    /// is passed to `handler` as a closure instead of being run directly. The handler runs the closure (typically
+    /// on the main thread, and before it returns).
+    public func withMainThreadHandler(_ handler: (() -> Void) -> Void, do body: () -> Void) {
+        withoutActuallyEscaping(handler) { handler in
+            let installed = MainThreadHandler(graph: self, run: handler)
+            let previous = MainThreadHandler.current
+            MainThreadHandler.current = installed
+            defer { MainThreadHandler.current = previous }
+            withExtendedLifetime(installed) { body() }
+        }
     }
 }
 
