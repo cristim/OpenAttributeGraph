@@ -68,6 +68,11 @@ private struct Reading: Rule {
     var value: Int { body() }
 }
 
+#if OPENATTRIBUTEGRAPH
+@_silgen_name("OAGAttributeObserverCountForTesting")
+private func observerCount(_ attribute: AnyAttribute) -> UInt32
+#endif
+
 private struct Pair {
     var first: Int
     var second: Token
@@ -388,4 +393,260 @@ struct SubgraphDestructionTests {
         #expect(log.value == nil)
         #expect(log.destroys == 1)
     }
+
+    @Test
+    func attributesCreatedForAnInvalidatedSubgraphAreDestroyed() {
+        let live = makeSubgraph()
+        let doomed = makeSubgraph()
+        let whole = live.apply { Attribute(value: Pair(first: 1, second: Token())) }
+        doomed.invalidate()
+        let log = Log()
+        _ = makeProbe(in: doomed, Probe(log: log))
+        let part = doomed.apply { whole.unsafeOffset(at: 0, as: Int.self) }
+
+        #expect(live.apply { Attribute(Reading { 1 }).value } == 1)
+        #expect(log.destroys == 1)
+        #expect(log.body == nil && log.value == nil)
+        #expect(AnyWeakAttribute(part.identifier).attribute == nil)
+        // Still alive here, so it was not its release that destroyed them.
+        #expect(!doomed.isValid)
+    }
+
+    @Test
+    func anAttributeCreatedByARuleAfterItInvalidatedItsSubgraphIsDestroyed() {
+        let doomed = makeSubgraph()
+        let live = makeSubgraph()
+        let log = Log()
+        let rule = doomed.apply {
+            Attribute(Reading {
+                doomed.invalidate()
+                _ = makeProbe(in: doomed, Probe(log: log))
+                return 1
+            })
+        }
+        #expect(rule.value == 1)
+        #expect(live.apply { Attribute(Reading { 1 }).value } == 1)
+        #expect(log.destroys == 1)
+        #expect(!doomed.isValid)
+    }
+
+    @Test
+    func aReleasedSubgraphIsForgottenByWhatWaitsToBeDestroyed() {
+        let live = makeSubgraph()
+        let graph = graph
+        var forgotten = false
+        let rule = live.apply {
+            Attribute(Reading {
+                var attribute: Attribute<Int>
+                do {
+                    let released = Subgraph(graph: graph)
+                    attribute = released.apply { Attribute(value: 1) }
+                }
+                forgotten = attribute.identifier.subgraph2 == nil
+                return 0
+            })
+        }
+        #expect(rule.value == 0)
+        #expect(forgotten)
+    }
+
+    @Test
+    func anOffsetMadeByARuleThatReleasedItsSubgraphIsDestroyed() {
+        let live = makeSubgraph()
+        var owner: Subgraph? = makeSubgraph()
+        let whole = live.apply { Attribute(value: Pair(first: 1, second: Token())) }
+        var part: Attribute<Int>?
+        let rule = owner!.apply {
+            Attribute(Reading {
+                owner = nil
+                part = whole.unsafeOffset(at: 0, as: Int.self)
+                return 0
+            })
+        }
+        #expect(rule.value == 0)
+        #expect(live.apply { Attribute(Reading { 1 }).value } == 1)
+        #expect(AnyWeakAttribute(part!.identifier).attribute == nil)
+    }
+
+    // destroy() of what the read's own destruction round destroys invalidates what is being read.
+    @Test
+    func aCascadeKeepsTheValueBeingReturned() {
+        let read = makeSubgraph()
+        let other = makeSubgraph()
+        let log = Log()
+        _ = makeProbe(in: other, Probe(log: Log(), onDestroy: { read.invalidate() }))
+        let attribute = read.apply { Attribute(Probe(log: log, onUpdate: { other.invalidate() })) }
+        #expect(attribute.value.number == 42)
+        #expect(log.destroys == 0 && log.value != nil)
+    }
+
+    @Test
+    func aCascadeKeepsTheValueReadThroughAnIndirectAttribute() {
+        let live = makeSubgraph()
+        let read = makeSubgraph()
+        let other = makeSubgraph()
+        let log = Log()
+        let source = makeProbe(in: read, Probe(log: log))
+        _ = makeProbe(in: other, Probe(log: Log(), onDestroy: { read.invalidate() }))
+        let indirect = live.apply { IndirectAttribute(source: source) }
+        indirect.dependency = live.apply {
+            Attribute(Reading {
+                other.invalidate()
+                return 0
+            }).identifier
+        }
+        #expect(indirect.value.number == 42)
+        #expect(log.destroys == 0 && log.value != nil)
+    }
+
+    @Test
+    func aDestroyedRuleIsNotEvaluatedAgain() {
+        let live = makeSubgraph()
+        let doomed = makeSubgraph()
+        let source = live.apply { Attribute(value: 1) }
+        let unread = doomed.apply { Attribute(Reading { 7 }) }
+        var newer: Attribute<Token>?
+        var stale: Attribute<Int>?
+        var seen: [Int?] = []
+        _ = makeProbe(in: doomed, Probe(log: Log(), onDestroy: {
+            // `unread` is destroyed after this, the two others were destroyed before it.
+            seen = [unread.value, stale!.value, WeakAttribute(newer!).wrappedValue?.number]
+        }))
+        var updates = 0
+        newer = makeProbe(in: doomed, Probe(log: Log(), onUpdate: { updates += 1 }))
+        stale = doomed.apply { Attribute(Reading { source.value }) }
+        #expect(stale!.value == 1)
+        source.value = 2
+        newer!.invalidateValue()
+
+        doomed.invalidate()
+        #expect(seen == [7, 1, nil])
+        #expect(updates == 1)
+    }
+
+    @Test
+    func anOffsetMadeByARuleLivesAsLongAsTheRule() {
+        let live = makeSubgraph()
+        let reader = makeSubgraph()
+        let whole = live.apply { Attribute(value: Pair(first: 3, second: Token())) }
+        var part: Attribute<Int>?
+        let rule = live.apply {
+            Attribute(Reading {
+                part = part ?? whole.unsafeOffset(at: 0, as: Int.self)
+                return part!.value
+            })
+        }
+        #expect(reader.apply { rule.value } == 3)
+        reader.invalidate()
+        rule.invalidateValue()
+        #expect(rule.value == 3)
+    }
+
+    @Test
+    func aWeakOffsetOfADestroyedSourceIsNil() {
+        let live = makeSubgraph()
+        let doomed = makeSubgraph()
+        let whole = doomed.apply { Attribute(value: Pair(first: 1, second: Token())) }
+        let part = live.apply { whole.unsafeOffset(at: 0, as: Int.self) }
+        let weakPart = WeakAttribute(part)
+        #expect(weakPart.wrappedValue == 1)
+
+        doomed.invalidate()
+        #expect(weakPart.attribute == nil)
+        #expect(weakPart.wrappedValue == nil)
+        #expect(!part.setValue(2))
+    }
+
+    @Test
+    func destructionRunsThroughTheMainThreadHandlerOfItsGraph() {
+        let live = makeSubgraph()
+        let doomed = makeSubgraph()
+        let input = live.apply { Attribute(value: 1) }
+        let caller = pthread_self()
+        var onCaller: [Bool] = []
+        let record = { onCaller.append(pthread_equal(pthread_self(), caller) != 0) }
+        _ = makeProbe(in: doomed, Probe(
+            log: Log(),
+            onDestroy: {
+                _ = input.value
+                record()
+            },
+            onValueDeinit: record
+        ))
+        let rule = live.apply { Attribute(Reading { doomed.invalidate(); return 1 }) }
+        var handled = 0
+        graph.withMainThreadHandler({ run in
+            handled += 1
+            // Needs the attribute lock, so it must not be held here.
+            _ = input.value
+            withoutActuallyEscaping(run) { run in
+                let finished = DispatchSemaphore(value: 0)
+                Thread {
+                    run()
+                    finished.signal()
+                }.start()
+                finished.wait()
+            }
+        }) {
+            _ = rule.value
+        }
+        #expect(onCaller == [false, false])
+        // Once for the rule and once for the destruction.
+        #expect(handled == 2)
+
+        let other = makeSubgraph()
+        let log = Log()
+        _ = makeProbe(in: other, Probe(log: log))
+        Graph().withMainThreadHandler({ run in
+            handled += 1
+            run()
+        }) {
+            other.invalidate()
+        }
+        #expect(log.destroys == 1)
+        #expect(handled == 2)
+
+        // A callback inside destroy() ends a use of its own, which must not enter the handler again.
+        let last = makeSubgraph()
+        _ = makeProbe(in: last, Probe(log: log, onDestroy: { live.forEach(flagged) { _ in } }))
+        graph.withMainThreadHandler({ run in
+            handled += 1
+            run()
+        }) {
+            last.invalidate()
+        }
+        #expect(log.destroys == 2)
+        #expect(handled == 3)
+    }
+
+    #if os(Linux) || os(macOS)
+    @Test
+    func aStrongReadOfADestroyedAttributeAborts() async {
+        await #expect(processExitsWith: .signal(SIGABRT)) {
+            let graph = Graph()
+            let live = Subgraph(graph: graph)
+            let doomed = Subgraph(graph: graph)
+            let gone = doomed.apply { Attribute(value: 5) }
+            let reader = live.apply { Attribute(Reading { gone.value }) }
+            _ = reader.value
+            doomed.invalidate()
+            reader.invalidateValue()
+            _ = reader.value
+        }
+    }
+    #endif
+
+    #if OPENATTRIBUTEGRAPH
+    @Test
+    func aDestroyedReaderStopsObservingItsInput() {
+        let live = makeSubgraph()
+        let doomed = makeSubgraph()
+        let source = live.apply { Attribute(value: 1) }
+        let reader = doomed.apply { Attribute(Reading { source.value }) }
+        #expect(reader.value == 1)
+        #expect(observerCount(source.identifier) == 1)
+        doomed.invalidate()
+        #expect(observerCount(source.identifier) == 0)
+    }
+    #endif
 }
