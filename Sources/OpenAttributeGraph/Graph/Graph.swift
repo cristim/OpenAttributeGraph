@@ -22,7 +22,7 @@ extension Graph {
         update: @escaping AttributeUpdateBlock
     ) -> Int {
         let box = GraphRuleType(
-            bodyType: Metadata(body).rawValue,
+            body: body,
             valueType: valueType.rawValue,
             flags: flags,
             update: update
@@ -33,19 +33,19 @@ extension Graph {
 }
 
 private final class GraphRuleType {
-    let bodyType: UnsafePointer<_Metadata>
+    let body: _AttributeBody.Type
     let valueType: UnsafePointer<_Metadata>
     // The rule's type flags: `.mainThread` rules are evaluated through the graph's main thread handler.
     let flags: _AttributeType.Flags
     let update: AttributeUpdateBlock
 
     init(
-        bodyType: UnsafePointer<_Metadata>,
+        body: _AttributeBody.Type,
         valueType: UnsafePointer<_Metadata>,
         flags: _AttributeType.Flags,
         update: @escaping AttributeUpdateBlock
     ) {
-        self.bodyType = bodyType
+        self.body = body
         self.valueType = valueType
         self.flags = flags
         self.update = update
@@ -63,7 +63,7 @@ func OAGSwiftRuleValueMetadata(_ index: Int) -> UnsafeRawPointer {
 
 @_cdecl("OAGSwiftRuleBodyMetadata")
 func OAGSwiftRuleBodyMetadata(_ index: Int) -> UnsafeRawPointer {
-    UnsafeRawPointer(graphRuleType(index).bodyType)
+    UnsafeRawPointer(Metadata(graphRuleType(index).body).rawValue)
 }
 
 @_cdecl("OAGSwiftUpdateRule")
@@ -88,6 +88,14 @@ func OAGSwiftUpdateRule(_ index: Int, _ body: UnsafeMutableRawPointer, _ attribu
             Graph.setUpdate(outerUpdate)
         }
         rule.update()(body, attribute)
+    }
+}
+
+@_cdecl("OAGSwiftDestroyBody")
+func OAGSwiftDestroyBody(_ index: Int, _ body: UnsafeMutableRawPointer) {
+    let type = graphRuleType(index).body
+    if type._hasDestroySelf {
+        type._destroySelf(body)
     }
 }
 

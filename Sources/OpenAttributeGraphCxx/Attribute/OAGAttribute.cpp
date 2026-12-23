@@ -4,6 +4,7 @@
 
 #include <OpenAttributeGraph/OAGAttribute.h>
 #include <OpenAttributeGraph/OAGSubgraph.h>
+#include "AttributeUse.hpp"
 #include <OpenAttributeGraphCxx/Attribute/AttributeID.hpp>
 #include <OpenAttributeGraphCxx/Graph/Graph.hpp>
 #include <OpenAttributeGraphCxx/Misc/assert.hpp>
@@ -12,6 +13,7 @@
 #include <cstdlib>
 #include <optional>
 #include <pthread.h>
+#include <unordered_set>
 #include <vector>
 
 const OAGAttribute OAGAttributeNil = OAGAttribute(OAG::AttributeID::Kind::Null);
@@ -19,6 +21,7 @@ const OAGAttribute OAGAttributeNil = OAGAttribute(OAG::AttributeID::Kind::Null);
 extern "C" const void *OAGSwiftRuleValueMetadata(long index);
 extern "C" const void *OAGSwiftRuleBodyMetadata(long index);
 extern "C" void OAGSwiftUpdateRule(long index, void *body, OAGAttribute attribute);
+extern "C" void OAGSwiftDestroyBody(long index, void *body);
 
 namespace {
 thread_local OAGAttribute updatingAttribute = OAGAttributeNil;
@@ -80,15 +83,25 @@ struct StoredAttribute {
     // value (a rule with an empty value type never does). Together with needsEvaluation it tells a subgraph update
     // which flagged attributes still have to run.
     bool evaluated = false;
-    // The subgraph of the attribute was invalidated: the attribute no longer takes part in subgraph updates.
+    // The subgraph of the attribute was invalidated: the attribute no longer takes part in subgraph updates and is
+    // destroyed as soon as nothing is in use.
     bool subgraphInvalid = false;
     // What OAGGraphGetAttributeInfo hands out; created on first use and kept for the life of the attribute.
     OAGAttributeType *typeInfo = nullptr;
+    // Offset and indirect attributes have no `subgraph` (they report their source's), but are destroyed with the
+    // subgraph that was current when they were created.
+    OAGSubgraphRef ownerSubgraph = nullptr;
+    // _destroySelf of the body was called.
+    bool selfDestroyed = false;
 };
 
 pthread_mutex_t attributeLock = PTHREAD_MUTEX_INITIALIZER;
 StoredAttribute *attributes = nullptr;
 uint32_t nextAttributeID = 4;
+// Running rule evaluations and callbacks, on all threads.
+uint32_t attributeUses = 0;
+bool destructionPending = false;
+bool destroyingAttributes = false;
 
 StoredAttribute *findAttribute(OAGAttribute id) {
     for (auto *entry = attributes; entry != nullptr; entry = entry->next) {
@@ -158,8 +171,88 @@ void invalidateObservers(StoredAttribute *source) {
     }
 }
 
+// Called with attributeLock held. True if the attribute, or a source it reads through, waits to be destroyed.
+bool is_invalidated_locked(OAGAttribute id) {
+    for (auto *entry = findAttribute(id); entry != nullptr; entry = findAttribute(entry->parent)) {
+        if (entry->subgraphInvalid) return true;
+    }
+    return false;
+}
+
+void destroy_attribute(StoredAttribute *entry) {
+    if (entry->body != nullptr) {
+        entry->bodyType->vw_destroy(reinterpret_cast<swift::OpaqueValue *>(entry->body));
+        free(entry->body);
+    }
+    if (entry->hasValue) entry->type->vw_destroy(reinterpret_cast<swift::OpaqueValue *>(entry->storage));
+    free(entry->storage);
+    while (entry->observers != nullptr) {
+        auto *next = entry->observers->next;
+        delete entry->observers;
+        entry->observers = next;
+    }
+    free(entry->typeInfo);
+    delete entry;
+}
+
+// Called with attributeLock held, which is released while Swift code runs (_destroySelf and deinitializers). That
+// code may invalidate more subgraphs; they are picked up here, and `destroyingAttributes` keeps it from re-entering.
+// Entries are only removed here, so the pointers stay valid while the lock is released.
+void destroy_invalidated_locked() {
+    if (destroyingAttributes) return;
+    destroyingAttributes = true;
+    std::vector<StoredAttribute *> batch;
+    while (attributeUses == 0 && destructionPending) {
+        batch.clear();
+        // All bodies first, while the values of every invalidated attribute can still be read.
+        for (auto *entry = attributes; entry != nullptr; entry = entry->next) {
+            if (!entry->subgraphInvalid || entry->selfDestroyed || entry->body == nullptr) continue;
+            entry->selfDestroyed = true;
+            batch.push_back(entry);
+        }
+        if (!batch.empty()) {
+            pthread_mutex_unlock(&attributeLock);
+            for (auto *entry : batch) OAGSwiftDestroyBody(entry->ruleIndex, entry->body);
+            pthread_mutex_lock(&attributeLock);
+            continue;
+        }
+        destructionPending = false;
+        std::unordered_set<OAGAttribute> removed;
+        for (auto **cursor = &attributes; *cursor != nullptr;) {
+            auto *entry = *cursor;
+            if (!entry->subgraphInvalid) {
+                cursor = &entry->next;
+                continue;
+            }
+            *cursor = entry->next;
+            removed.insert(entry->id);
+            batch.push_back(entry);
+        }
+        for (auto *entry = attributes; entry != nullptr; entry = entry->next) {
+            for (auto **cursor = &entry->observers; *cursor != nullptr;) {
+                auto *observer = *cursor;
+                if (removed.count(observer->owner) == 0) {
+                    cursor = &observer->next;
+                    continue;
+                }
+                *cursor = observer->next;
+                delete observer;
+            }
+            // An indirect attribute that outlives its source reads its original one again, as a detached one does.
+            if (entry->defaultSource != OAGAttributeNil && removed.count(entry->parent) != 0) {
+                entry->parent = entry->defaultSource;
+            }
+        }
+        pthread_mutex_unlock(&attributeLock);
+        for (auto *entry : batch) destroy_attribute(entry);
+        pthread_mutex_lock(&attributeLock);
+    }
+    destroyingAttributes = false;
+}
+
 OAGAttribute create_offset_attribute(OAGAttribute attribute, uint64_t offset, std::optional<uint64_t> size,
                                      OAGAttribute defaultSource = OAGAttributeNil) {
+    const OAGSubgraphRef ownerSubgraph = OAGSubgraphGetCurrent();
     pthread_mutex_lock(&attributeLock);
     if (findAttribute(attribute) == nullptr) {
         pthread_mutex_unlock(&attributeLock);
@@ -168,11 +261,31 @@ OAGAttribute create_offset_attribute(OAGAttribute attribute, uint64_t offset, st
     auto *entry = new StoredAttribute{nextAttributeID, nullptr, nullptr, false, 0,
                                       nullptr, nullptr, false, false, attribute, OAGAttributeNil, offset,
                                       0, nullptr, nullptr, nullptr, attributes, defaultSource};
+    entry->ownerSubgraph = ownerSubgraph;
     nextAttributeID += 4;
     attributes = entry;
     pthread_mutex_unlock(&attributeLock);
     return entry->id;
 }
+}
+
+void OAGAttributesBeginUse() {
+    pthread_mutex_lock(&attributeLock);
+    ++attributeUses;
+    pthread_mutex_unlock(&attributeLock);
+}
+
+void OAGAttributesEndUse(OAGAttribute keep) {
+    pthread_mutex_lock(&attributeLock);
+    if (--attributeUses == 0 && destructionPending && !is_invalidated_locked(keep)) destroy_invalidated_locked();
+    pthread_mutex_unlock(&attributeLock);
+}
+
+bool OAGAttributeExists(OAGAttribute attribute) {
+    pthread_mutex_lock(&attributeLock);
+    const bool exists = findAttribute(attribute) != nullptr;
+    pthread_mutex_unlock(&attributeLock);
+    return exists;
 }
 
 OAGAttribute OAGGraphCreateOffsetAttribute(OAGAttribute attribute, long offset) {
@@ -239,7 +352,9 @@ std::vector<OAGAttribute> OAGAttributesOfSubgraphs(const std::vector<OAGSubgraph
 void OAGAttributesInvalidateSubgraph(OAGSubgraphRef subgraph) {
     pthread_mutex_lock(&attributeLock);
     for (auto *entry = attributes; entry != nullptr; entry = entry->next) {
-        if (entry->subgraph == subgraph) entry->subgraphInvalid = true;
+        if (entry->subgraph != subgraph && entry->ownerSubgraph != subgraph) continue;
+        entry->subgraphInvalid = true;
+        destructionPending = true;
     }
     pthread_mutex_unlock(&attributeLock);
 }
@@ -291,6 +406,7 @@ void OAGGraphMutateAttribute(OAGAttribute attribute,
                             bool invalidating,
                             const void (*function)(const void * _Nullable context OAG_SWIFT_CONTEXT, void *body) OAG_SWIFT_CC(swift),
                             const void * _Nullable context) {
+    const OAG::AttributeUse use;
     pthread_mutex_lock(&attributeLock);
     auto *entry = findAttribute(attribute);
     if (entry == nullptr || entry->body == nullptr ||
@@ -396,6 +512,8 @@ OAGAttribute OAGGraphCreateAttribute(long index, const void *body, const void * 
 const OAGValue OAGGraphGetValue(OAGAttribute attribute, OAGValueOptions options, OAGTypeID type) {
     pthread_mutex_lock(&attributeLock);
     auto *entry = findAttribute(attribute);
+    // Set while this read evaluates something and therefore keeps entries across unlocks.
+    bool inUse = false;
     // An indirect attribute with a dependency (OAGGraphSetIndirectDependency, as AnyGesture and AnyView set) is read
     // after the dependency is evaluated: the dependency's rule attaches the child outputs as the attribute's source.
     // Without this the attribute keeps its default source, and an AnyGesture never instantiates its gesture.
@@ -403,6 +521,8 @@ const OAGValue OAGGraphGetValue(OAGAttribute attribute, OAGValueOptions options,
         const OAGAttribute dependency = entry->dependency;
         auto *dependencyEntry = findAttribute(dependency);
         const OAGTypeID dependencyType = dependencyEntry != nullptr ? reinterpret_cast<OAGTypeID>(dependencyEntry->type) : nullptr;
+        ++attributeUses;
+        inUse = true;
         pthread_mutex_unlock(&attributeLock);
         OAGGraphGetValue(dependency, options, dependencyType);
         pthread_mutex_lock(&attributeLock);
@@ -415,6 +535,7 @@ const OAGValue OAGGraphGetValue(OAGAttribute attribute, OAGValueOptions options,
         const OAGTypeID parentType = parentEntry != nullptr ? reinterpret_cast<OAGTypeID>(parentEntry->type) : nullptr;
         pthread_mutex_unlock(&attributeLock);
         const OAGValue base = OAGGraphGetValue(parent, options, parentType);
+        if (inUse) OAGAttributesEndUse(attribute);
         return {base.value != nullptr ? static_cast<const char *>(base.value) + offset : nullptr, base.flags};
     }
     const bool needsUpdate = entry != nullptr && (!entry->hasValue || entry->needsEvaluation) &&
@@ -423,6 +544,8 @@ const OAGValue OAGGraphGetValue(OAGAttribute attribute, OAGValueOptions options,
     if (needsUpdate) {
         entry->updating = true;
         entry->needsEvaluation = false;
+        if (!inUse) ++attributeUses;
+        inUse = true;
     }
     pthread_mutex_unlock(&attributeLock);
     if (needsUpdate) {
@@ -438,6 +561,8 @@ const OAGValue OAGGraphGetValue(OAGAttribute attribute, OAGValueOptions options,
         entry->evaluated = true;
         pthread_mutex_unlock(&attributeLock);
     }
+    // Before the lookup below, so that it sees what the destruction left.
+    if (inUse) OAGAttributesEndUse(attribute);
     pthread_mutex_lock(&attributeLock);
     entry = findAttribute(attribute);
     // Attribute.unsafeBitCast intentionally reads a single-field wrapper using the
@@ -461,6 +586,8 @@ const OAGValue OAGGraphGetValue(OAGAttribute attribute, OAGValueOptions options,
 }
 
 bool OAGGraphSetValue(OAGAttribute attribute, const void *value, OAGTypeID type) {
+    // Assigning through an offset attribute runs deinitializers while the destination is being written.
+    const OAG::AttributeUse use;
     pthread_mutex_lock(&attributeLock);
     auto *entry = findAttribute(attribute);
     const OAGAttribute parent = entry != nullptr ? entry->parent : OAGAttributeNil;
@@ -550,6 +677,8 @@ void OAGGraphPrefetchValue(OAGAttribute attribute) {
 }
 
 void OAGGraphInvalidateValue(OAGAttribute attribute) {
+    // The invalidation callback looks the attribute up, so it has to outlive the old value's deinitializer.
+    const OAG::AttributeUse use;
     pthread_mutex_lock(&attributeLock);
     auto *entry = findAttribute(attribute);
     if (entry == nullptr) {
