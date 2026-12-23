@@ -99,6 +99,17 @@ func OAGSwiftDestroyBody(_ index: Int, _ body: UnsafeMutableRawPointer) {
     }
 }
 
+@_cdecl("OAGSwiftMainThreadHandlerGraph")
+func OAGSwiftMainThreadHandlerGraph() -> UnsafeRawPointer? {
+    MainThreadHandler.current.map { UnsafeRawPointer(Unmanaged.passUnretained($0.graph).toOpaque()) }
+}
+
+// Only called when the handler graph above is not nil.
+@_cdecl("OAGSwiftRunOnMainThread")
+func OAGSwiftRunOnMainThread(_ function: @convention(c) (UnsafeRawPointer) -> Void, _ context: UnsafeRawPointer) {
+    MainThreadHandler.current!.run { function(context) }
+}
+
 /// The handler installed by `Graph.withMainThreadHandler(_:do:)` on the current thread.
 private final class MainThreadHandler {
     let graph: Graph
@@ -170,7 +181,8 @@ extension Graph {
     ///
     /// While it is installed, every rule of this graph that is flagged `.mainThread` and evaluated on this thread
     /// is passed to `handler` as a closure instead of being run directly. The handler runs the closure (typically
-    /// on the main thread, and before it returns).
+    /// on the main thread, and before it returns). The `destroy()` and deinitializers of this graph's invalidated
+    /// attributes are passed to it the same way.
     public func withMainThreadHandler(_ handler: (() -> Void) -> Void, do body: () -> Void) {
         withoutActuallyEscaping(handler) { handler in
             let installed = MainThreadHandler(graph: self, run: handler)

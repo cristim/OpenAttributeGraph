@@ -20,6 +20,7 @@
 std::vector<OAGAttribute> OAGAttributesOfSubgraphs(const std::vector<OAGSubgraphRef> &subgraphs, OAGAttributeFlags flags,
                                                    bool onlyDirty);
 void OAGAttributesInvalidateSubgraph(OAGSubgraphRef subgraph);
+void OAGAttributesForgetSubgraph(OAGSubgraphRef subgraph);
 OAGTypeID OAGAttributeValueType(OAGAttribute attribute);
 
 namespace {
@@ -109,6 +110,8 @@ CFRuntimeClass &subgraph_type_id() {
     static auto dealloc = [](const void* ptr) {
         OAGSubgraphRef storage = (OAGSubgraphRef)ptr;
         invalidate_subtree(storage);
+        // Attributes still waiting to be destroyed must not keep a pointer to it.
+        OAGAttributesForgetSubgraph(storage);
         pthread_mutex_lock(&linksLock);
         links.erase(storage);
         pthread_mutex_unlock(&linksLock);
@@ -135,6 +138,15 @@ CFRuntimeClass &subgraph_type_id() {
     };
     return klass;
 }
+}
+
+// Takes linksLock, which may be done with attributeLock held and never the other way round.
+bool OAGSubgraphIsInvalidated(OAGSubgraphRef subgraph) {
+    pthread_mutex_lock(&linksLock);
+    auto it = links.find(subgraph);
+    const bool invalid = it != links.end() && it->second.invalid;
+    pthread_mutex_unlock(&linksLock);
+    return invalid;
 }
 
 CFTypeID OAGSubgraphGetTypeID() {

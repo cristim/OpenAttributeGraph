@@ -6,6 +6,7 @@
 
 // Implemented with the attributes (OAGAttribute.cpp).
 bool OAGAttributeExists(OAGAttribute attribute);
+OAGValue OAGAttributeReadValue(OAGAttribute attribute, OAGValueOptions options, OAGTypeID type, bool weak);
 
 OAGWeakAttribute OAGCreateWeakAttribute(OAGAttribute attribute) {
     return {{attribute == 0 ? OAGAttributeNil : attribute, 0}};
@@ -20,6 +21,6 @@ OAGAttribute OAGWeakAttributeGetAttribute(OAGWeakAttribute weakAttribute) {
 }
 
 OAGWeakValue OAGGraphGetWeakValue(OAGWeakAttribute weakAttribute, OAGValueOptions options, OAGTypeID type) {
-    const OAGValue value = OAGGraphGetValue(weakAttribute._details.identifier, options, type);
+    const OAGValue value = OAGAttributeReadValue(weakAttribute._details.identifier, options, type, true);
     return {value.value, value.flags};
 }
