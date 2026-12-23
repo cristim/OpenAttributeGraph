@@ -90,15 +90,15 @@ public:
     #endif
 private:
     static pthread_key_t _current_update_key;
-    uint64_t _counter_4;
-    uint32_t _counter_8;
-    uint64_t _counter_0;
-    bool _counter_9;
-    uint64_t _counter_5;
-    uint64_t _counter_1;
-    uint64_t _counter_2;
-    uint64_t _counter_10;
-    uint64_t _counter_3;
+    uint64_t _counter_4 = 0;
+    uint32_t _counter_8 = 0;
+    uint64_t _counter_0 = 0;
+    bool _counter_9 = false;
+    uint64_t _counter_5 = 0;
+    uint64_t _counter_1 = 0;
+    uint64_t _counter_2 = 0;
+    uint64_t _counter_10 = 0;
+    uint64_t _counter_3 = 0;
 public:
     #if OAG_OBJC_FOUNDATION
     static CFTypeRef description(const Graph * _Nullable graph, NSDictionary* dic);
