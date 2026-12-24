@@ -568,16 +568,29 @@ OAGTypeID OAGAttributeValueType(OAGAttribute attribute) {
     return type;
 }
 
+namespace {
+// Called with attributeLock held. Records what a read of `attribute` would: an input of `owner` in its source and in
+// the dependencies on the way there.
+void add_input_locked(OAGAttribute attribute, OAGAttribute owner, OAGAttribute readAs) {
+    auto *entry = findAttribute(attribute);
+    while (entry != nullptr) {
+        if (entry->storage == nullptr && entry->dependency != OAGAttributeNil) {
+            add_input_locked(entry->dependency, owner, readAs);
+        }
+        if (entry->parent == OAGAttributeNil) break;
+        entry = findAttribute(entry->parent);
+    }
+    if (entry != nullptr) findOrAddObserver(entry, owner, readAs)->explicitInput = true;
+}
+}
+
 void OAGGraphAddInput(OAGAttribute attribute1, OAGAttribute attribute2, OAGInputOptions options, long token) {
     const OAG::AttributeID id = OAG::AttributeID(attribute1);
     id.checkIsDirect();
     // The rule depends on the input even if it never reads it (an explicit input is a signal): a change of the
     // input makes the rule stale like a read dependency does.
     pthread_mutex_lock(&attributeLock);
-    auto *input = findAttribute(attribute2);
-    if (input != nullptr && findAttribute(attribute1) != nullptr) {
-        findOrAddObserver(input, attribute1, attribute2)->explicitInput = true;
-    }
+    if (findAttribute(attribute1) != nullptr) add_input_locked(attribute2, attribute1, attribute2);
     pthread_mutex_unlock(&attributeLock);
 }
 

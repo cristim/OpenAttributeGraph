@@ -20,6 +20,11 @@ private struct CountingRule: StatefulRule {
     }
 }
 
+private struct Pair {
+    var first: Int
+    var second: Int
+}
+
 @MainActor
 @Suite(.enabled(if: attributeGraphVendor == .oag))
 struct ExplicitInputTests {
@@ -40,5 +45,26 @@ struct ExplicitInputTests {
             #expect(rule.value == 2)
             #expect(log.evaluations == 2)
         }
+    }
+
+    @Test
+    func addedOffsetAndIndirectInputsMakeTheRuleStale() {
+        let graph = Graph()
+        Subgraph(graph: graph).apply {
+            let pair = Attribute(value: Pair(first: 1, second: 2))
+            let source = Attribute(value: 1)
+            let offsetRule = Attribute(CountingRule(log: Log()))
+            offsetRule.addInput(pair[offset: { .of(&$0.second) }], token: 0)
+            let indirectRule = Attribute(CountingRule(log: Log()))
+            indirectRule.addInput(IndirectAttribute(source: source).identifier, token: 0)
+            #expect(offsetRule.value == 1)
+            #expect(indirectRule.value == 1)
+
+            pair.value = Pair(first: 1, second: 3)
+            source.value = 2
+            #expect(offsetRule.value == 2)
+            #expect(indirectRule.value == 2)
+        }
+        withExtendedLifetime(graph) {}
     }
 }
