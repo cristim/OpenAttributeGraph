@@ -71,4 +71,17 @@ struct ProfileTests {
             #expect(ignored == nil)
         }
     }
+
+    @Test
+    func aNameThatIsNoUTF8KeepsTheDescription() throws {
+        let graph = Graph()
+        Graph.startProfiling()
+        let name: [CChar] = [0x61, -1, 0x62, 0]
+        name.withUnsafeBufferPointer { Graph.markProfile(name: $0.baseAddress!) }
+        Graph.stopProfiling()
+        try withExtendedLifetime(graph) {
+            let entry = try total(graph, "marks", "a\u{fffd}b")
+            #expect(entry?.count == 1)
+        }
+    }
 }

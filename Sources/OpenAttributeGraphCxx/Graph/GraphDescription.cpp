@@ -28,10 +28,40 @@ std::vector<OAG::AttributeSnapshot> snapshots(const OAG::Graph *graph, bool incl
     return OAG::attribute_snapshots(graph, include_values ? limit : 0);
 }
 
-// Quotes `text` for JSON, which DOT reads too.
+// The length of the UTF-8 character that starts at `text[start]`, or zero if none does.
+size_t character_length(const std::string &text, size_t start) {
+    const auto lead = static_cast<unsigned char>(text[start]);
+    if (lead < 0x80) return 1;
+    const size_t length = lead >= 0xc2 && lead <= 0xdf ? 2 : lead >= 0xe0 && lead <= 0xef ? 3
+        : lead >= 0xf0 && lead <= 0xf4 ? 4 : 0;
+    if (length == 0 || start + length > text.size()) return 0;
+    for (size_t index = 1; index < length; ++index) {
+        if ((static_cast<unsigned char>(text[start + index]) & 0xc0) != 0x80) return 0;
+    }
+    // Overlong forms, surrogates and what lies beyond Unicode.
+    const auto second = static_cast<unsigned char>(text[start + 1]);
+    if ((lead == 0xe0 && second < 0xa0) || (lead == 0xed && second > 0x9f) || (lead == 0xf0 && second < 0x90) ||
+        (lead == 0xf4 && second > 0x8f)) {
+        return 0;
+    }
+    return length;
+}
+
+// Quotes `text` for JSON, which DOT reads too. A name need not be UTF-8, and one bad byte would lose the whole JSON.
 void append_quoted(std::string &out, const std::string &text) {
     out += '"';
-    for (const char character : text) {
+    for (size_t index = 0; index < text.size(); ++index) {
+        const size_t length = character_length(text, index);
+        if (length == 0) {
+            out += "\xef\xbf\xbd";
+            continue;
+        }
+        if (length > 1) {
+            out.append(text, index, length);
+            index += length - 1;
+            continue;
+        }
+        const char character = text[index];
         const auto byte = static_cast<unsigned char>(character);
         if (character == '"' || character == '\\') {
             out += '\\';
