@@ -6,6 +6,7 @@
 #include <OpenAttributeGraphCxx/Graph/Graph.hpp>
 #include <OpenAttributeGraphCxx/Misc/assert.hpp>
 #include "Trace.hpp"
+#include <algorithm>
 #include <deque>
 #include <mutex>
 #include <string>
@@ -22,22 +23,30 @@ const OAG::Graph *traced_graph(OAGGraphRef graph) {
 
 // Removes the matching registrations and tells each of them that it ended.
 template <class Predicate> void remove_traces(Predicate matches) {
-    std::vector<OAG::trace::Registration> removed;
+    std::vector<OAGUniqueID> ids;
     {
         const std::lock_guard<std::mutex> lock(traceLock);
-        for (auto it = registered.begin(); it != registered.end();) {
-            if (!matches(*it)) {
-                ++it;
-                continue;
-            }
-            removed.push_back(*it);
-            it = registered.erase(it);
-            --OAG::trace::registrations;
+        for (const OAG::trace::Registration &entry : registered) {
+            if (matches(entry)) ids.push_back(entry.id);
         }
     }
-    OAG::trace::deliver_to(removed, [](const OAG::trace::Registration &entry) {
-        if (entry.trace.end_trace != nullptr) entry.trace.end_trace(entry.context, entry.ref);
-    });
+    // One at a time: an end_trace may remove the next one, which then has to be told before its context goes.
+    for (const OAGUniqueID id : ids) {
+        std::vector<OAG::trace::Registration> removed;
+        {
+            const std::lock_guard<std::mutex> lock(traceLock);
+            for (auto it = registered.begin(); it != registered.end(); ++it) {
+                if (it->id != id) continue;
+                removed.push_back(*it);
+                registered.erase(it);
+                --OAG::trace::registrations;
+                break;
+            }
+        }
+        OAG::trace::deliver_to(removed, [](const OAG::trace::Registration &entry) {
+            if (entry.trace.end_trace != nullptr) entry.trace.end_trace(entry.context, entry.ref);
+        }, OAG::trace::Delivery::end);
+    }
 }
 
 OAGUniqueID add_trace(OAGGraphRef graph, const OAGTrace *trace, void *context, bool set) {
@@ -52,7 +61,7 @@ OAGUniqueID add_trace(OAGGraphRef graph, const OAGTrace *trace, void *context, b
     }
     OAG::trace::deliver_to({entry}, [](const OAG::trace::Registration &added) {
         if (added.trace.begin_trace != nullptr) added.trace.begin_trace(added.context, added.ref);
-    });
+    }, OAG::trace::Delivery::lifecycle);
     return entry.id;
 }
 
@@ -76,13 +85,24 @@ std::vector<Registration> traces_of(const Graph *graph) {
     return result;
 }
 
+bool is_registered(OAGUniqueID id) {
+    const std::lock_guard<std::mutex> lock(traceLock);
+    return std::any_of(registered.begin(), registered.end(), [id](const Registration &entry) { return entry.id == id; });
+}
+
 void context_destroyed(OAGGraphRef ref) {
     if (!active()) return;
     const Graph *graph = traced_graph(ref);
-    deliver(graph, [ref](const Registration &entry) {
+    deliver_to(traces_of(graph), [ref](const Registration &entry) {
         if (entry.ref == ref && entry.trace.destroy_graph != nullptr) entry.trace.destroy_graph(entry.context, ref);
-    });
+    }, Delivery::lifecycle);
     remove_traces([ref](const Registration &entry) { return entry.ref == ref; });
+    // What an end_trace added to the graph that goes away gets no call.
+    const std::lock_guard<std::mutex> lock(traceLock);
+    const auto dead = std::remove_if(registered.begin(), registered.end(),
+                                     [ref](const Registration &entry) { return entry.ref == ref; });
+    registrations -= static_cast<uint32_t>(registered.end() - dead);
+    registered.erase(dead, registered.end());
 }
 } /* trace */
 

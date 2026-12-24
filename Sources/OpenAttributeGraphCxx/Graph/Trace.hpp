@@ -37,14 +37,30 @@ std::vector<Registration> traces_of(const Graph *graph);
 // Tells the traces added to this graph object that it goes away, and removes them.
 void context_destroyed(OAGGraphRef ref);
 
-// Runs `body` for each trace with the running rule hidden, so that what a callback reads is no input of it.
-// Never called with a lock held.
-template <class Body> void deliver_to(const std::vector<Registration> &traces, Body body) {
-    if (traces.empty() || delivering) return;
+// Whether the trace has not been removed since.
+bool is_registered(OAGUniqueID id);
+
+enum class Delivery {
+    // Dropped inside another callback.
+    event,
+    // begin_trace and destroy_graph, which arrive there too.
+    lifecycle,
+    // end_trace, for a trace that is removed already.
+    end,
+};
+
+// Runs `body` for each trace with the running rule hidden, so that what a callback reads is no input of it. A trace that
+// an earlier call removed is skipped. Never called with a lock held.
+template <class Body>
+void deliver_to(const std::vector<Registration> &traces, Body body, Delivery delivery = Delivery::event) {
+    if (traces.empty() || (delivering && delivery == Delivery::event)) return;
     const void *update = OAGGraphClearUpdate();
+    const bool outer = delivering;
     delivering = true;
-    for (const Registration &entry : traces) body(entry);
-    delivering = false;
+    for (const Registration &entry : traces) {
+        if (delivery == Delivery::end || is_registered(entry.id)) body(entry);
+    }
+    delivering = outer;
     OAGGraphSetUpdate(update);
 }
 

@@ -8,6 +8,8 @@ import Testing
 
 final class TraceLog {
     var events: [String] = []
+    /// Run by the next custom event.
+    var action: (() -> Void)?
 
     static func of(_ context: UnsafeMutableRawPointer?) -> TraceLog {
         Unmanaged<TraceLog>.fromOpaque(context!).takeUnretainedValue()
@@ -21,7 +23,11 @@ func recordingTrace() -> OAGTrace {
     trace.end_trace = { context, _ in TraceLog.of(context).events.append("end") }
     trace.custom_event = { context, _, name, value, type in
         let number = type.type == Int.self ? "\(value.load(as: Int.self))" : "?"
-        TraceLog.of(context).events.append("custom \(String(cString: name)) \(number)")
+        let log = TraceLog.of(context)
+        log.events.append("custom \(String(cString: name)) \(number)")
+        let action = log.action
+        log.action = nil
+        action?()
     }
     trace.named_event = { context, _, eventID, _, _, _, _ in
         TraceLog.of(context).events.append("named \(eventID)")
@@ -137,6 +143,43 @@ struct TraceTests {
             __OAGGraphAddNamedTraceEvent(graph, 7, 0, nil, nil, 0)
             graph.removeTrace(traceID: id)
             #expect(log.events == ["begin", "named 7", "end"])
+        }
+    }
+
+    @Test
+    func aRemovedTraceIsNotCalled() {
+        let graph = Graph()
+        let first = TraceLog()
+        let second = TraceLog()
+        var trace = recordingTrace()
+        withExtendedLifetime((graph, first, second)) {
+            let id = graph.addTrace(&trace, context: Unmanaged.passUnretained(first).toOpaque())
+            let other = graph.addTrace(&trace, context: Unmanaged.passUnretained(second).toOpaque())
+            first.action = { graph.removeTrace(traceID: other) }
+            graph.addTraceEvent("e", value: 1)
+            graph.removeTrace(traceID: id)
+            #expect(second.events == ["begin", "end"])
+        }
+    }
+
+    @Test
+    func lifecycleCallsArriveInsideACallback() {
+        let graph = Graph()
+        let outer = TraceLog()
+        let inner = TraceLog()
+        var trace = recordingTrace()
+        trace.destroy_graph = { context, _ in TraceLog.of(context).events.append("destroy") }
+        withExtendedLifetime((graph, outer, inner)) {
+            _ = graph.addTrace(&trace, context: Unmanaged.passUnretained(outer).toOpaque())
+            outer.action = {
+                var added = recordingTrace()
+                let id = graph.addTrace(&added, context: Unmanaged.passUnretained(inner).toOpaque())
+                graph.removeTrace(traceID: id)
+                graph.invalidate()
+            }
+            graph.addTraceEvent("e", value: 1)
+            #expect(inner.events == ["begin", "end"])
+            #expect(outer.events == ["begin", "custom e 1", "destroy", "end"])
         }
     }
 

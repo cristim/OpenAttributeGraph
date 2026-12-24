@@ -51,6 +51,9 @@ void OAGGraphRemoveTrace(OAGGraphRef graph, OAGUniqueID trace_id) OAG_SWIFT_NAME
 // A trace is a copy of an OAGTrace (OAGTrace.h), whose `events` is not looked at. Its callbacks run on the thread that
 // causes the event, without any lock of the graph, and what a callback itself causes is not traced. One that gets a graph
 // gets the one the trace was added to; it and a subgraph may be going away, so neither may be retained there.
+// begin_trace, destroy_graph and end_trace arrive also for what a callback causes. After a removal returns, the removing
+// thread makes no more calls; removal does not wait for other threads, so a callback may still be running or about to
+// run on one, and the context has to outlive that.
 
 // GUESS: the signature. Replaces the trace set with this call, leaving those of OAGGraphAddTrace; null only removes it.
 OAG_EXPORT
