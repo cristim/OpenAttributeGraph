@@ -1048,12 +1048,12 @@ OAGValue get_value(OAGAttribute attribute, OAGAttribute readAs, OAGAttribute rec
         updatingSubgraph = previousSubgraph;
         pthread_mutex_lock(&attributeLock);
         entry->updating = false;
-        entry->evaluated = true;
         if (entry->cancelledUpdate == entry->update) {
             entry->needsEvaluation = true;
             forget_reads_locked(entry);
             recall_readers_locked(entry);
         } else {
+            entry->evaluated = true;
             entry->cancelledUpdate = 0;
             entry->bodyModified = false;
         }

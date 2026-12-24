@@ -11,6 +11,7 @@ private final class Log {
     var told: [Bool] = []
     var changed: [Bool] = []
     var cancelled: [Bool] = []
+    var modified: [Bool] = []
 }
 
 /// Reads its source, then gives up while `log.cancels`, before or after it stores.
@@ -24,6 +25,7 @@ private struct CancellingRule: StatefulRule {
     mutating func updateValue() {
         log.runs += 1
         log.told.append(updateWasCancelled)
+        log.modified.append(AnyAttribute.currentWasModified)
         let (read, changed) = source.changedValue()
         log.changed.append(changed)
         if log.cancels {
@@ -275,6 +277,22 @@ struct UpdateCancellationTests {
 
                 log.cancels = false
                 #expect(reader.value == 2)
+            }
+        }
+    }
+
+    @Test
+    func cancelledFirstEvaluationWithAnInitialValueIsNotModification() {
+        let graph = Graph()
+        let subgraph = Subgraph(graph: graph)
+        withExtendedLifetime((graph, subgraph)) {
+            subgraph.apply {
+                let log = Log()
+                let rule = Attribute(CancellingRule(source: Attribute(value: 1), log: log), initialValue: 5)
+                #expect(rule.value == 5)
+                log.cancels = false
+                #expect(rule.value == 1)
+                #expect(log.modified == [false, false])
             }
         }
     }
