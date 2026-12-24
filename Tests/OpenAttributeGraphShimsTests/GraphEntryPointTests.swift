@@ -107,6 +107,19 @@ struct GraphEntryPointTests {
         }
     }
 
+    #if os(Linux) || os(macOS)
+    @Test
+    func creatingWithoutASubgraphAborts() async {
+        await #expect(processExitsWith: .signal(SIGABRT)) {
+            let graph = Graph()
+            withExtendedLifetime(graph) {
+                var body = 0
+                _ = createAttribute(unsafeBitCast(Int.self as Any.Type, to: Int.self), &body, nil)
+            }
+        }
+    }
+    #endif
+
     @Test
     func internedTypeIsMadeOnceAndCreatesAttributes() {
         let graph = Graph()

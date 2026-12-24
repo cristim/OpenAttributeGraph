@@ -894,6 +894,9 @@ OAGAttribute create_attribute(long index, const void *body, const void *value, O
     auto *type = reinterpret_cast<const OAG::swift::metadata *>(
         isRule ? OAGSwiftRuleValueMetadata(index) : reinterpret_cast<const void *>(index));
     if (type == nullptr) return OAGAttributeNil;
+    if (subgraph == nullptr) {
+        OAG::precondition_failure("attempting to create attribute with no subgraph: %s", type->name(false).data);
+    }
     const auto *witnesses = type->getValueWitnesses();
     const size_t alignment = std::max<size_t>(witnesses->getAlignment(), sizeof(void *));
     const size_t size = std::max<size_t>(witnesses->getStride(), 1);
@@ -922,7 +925,7 @@ OAGAttribute create_attribute(long index, const void *body, const void *value, O
                                          reinterpret_cast<swift::OpaqueValue *>(const_cast<void *>(body)));
     }
     if (isRule) OAGSwiftRetainRuleType(index);
-    OAGGraphRef graph = subgraph != nullptr ? OAGSubgraphGetGraph(subgraph) : nullptr;
+    OAGGraphRef graph = OAGSubgraphGetGraph(subgraph);
     auto *entry = new StoredAttribute{0, type, storage, value != nullptr, isRule ? index : 0,
                                       bodyStorage, bodyType, false, isRule && bodyStorage != nullptr,
                                       OAGAttributeNil, OAGAttributeNil, 0,
