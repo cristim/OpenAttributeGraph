@@ -1052,6 +1052,8 @@ OAGValue get_value(OAGAttribute attribute, OAGAttribute readAs, OAGAttribute rec
             entry->needsEvaluation = true;
             forget_reads_locked(entry);
             recall_readers_locked(entry);
+            // It ran to its end and its readers have what it stored, so its next evaluation is a later one.
+            if (!entry->hadValue) entry->evaluated = true;
         } else {
             entry->evaluated = true;
             entry->cancelledUpdate = 0;

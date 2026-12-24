@@ -127,6 +127,18 @@ private struct SwitchingRule: StatefulRule {
     }
 }
 
+private struct SignalledRule: StatefulRule {
+    typealias Value = Int
+
+    let source: Attribute<Int>
+    let log: Log
+
+    mutating func updateValue() {
+        log.modified.append(AnyAttribute.currentWasModified)
+        value = source.value
+    }
+}
+
 @MainActor
 @Suite(.enabled(if: attributeGraphVendor == .oag))
 struct UpdateCancellationTests {
@@ -405,6 +417,34 @@ struct UpdateCancellationTests {
                 log.cancels = false
                 #expect(rule.value == 20)
                 #expect(log.changed == [true, false, true])
+            }
+        }
+    }
+
+    @Test
+    func ruleCancelledWithoutAValueIsToldOfALaterSignal() {
+        let graph = Graph()
+        let subgraph = Subgraph(graph: graph)
+        withExtendedLifetime((graph, subgraph)) {
+            subgraph.apply {
+                @Attribute var input = 1
+                @Attribute var signal = 0
+                let log = Log()
+                log.cancels = false
+                let rule = Attribute(CancellingRule(source: $input, log: log))
+                #expect(rule.value == 1)
+
+                log.cancels = true
+                input = 2
+                let signalledLog = Log()
+                let signalled = Attribute(SignalledRule(source: rule, log: signalledLog))
+                signalled.addInput($signal, token: 0)
+                #expect(signalled.value == 1)
+
+                log.cancels = false
+                signal = 1
+                #expect(signalled.value == 2)
+                #expect(signalledLog.modified == [false, true])
             }
         }
     }
