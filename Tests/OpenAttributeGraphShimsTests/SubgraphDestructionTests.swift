@@ -73,20 +73,6 @@ private struct Reading: Rule {
 private func observerCount(_ attribute: AnyAttribute) -> UInt32
 #endif
 
-// The thread drops its reference before withoutActuallyEscaping checks that none is left.
-private func runOnAnotherThread(_ run: () -> Void) {
-    withoutActuallyEscaping(run) { run in
-        var body: (() -> Void)? = run
-        let finished = DispatchSemaphore(value: 0)
-        Thread {
-            body?()
-            body = nil
-            finished.signal()
-        }.start()
-        finished.wait()
-    }
-}
-
 private struct Pair {
     var first: Int
     var second: Token
@@ -733,6 +719,68 @@ struct SubgraphDestructionTests {
 
         doomed.invalidate()
         #expect(made.map { $0.attribute != nil } == [true, true, true])
+    }
+
+    // A shared frame of a matched geometry effect: the first view makes it, in the scope's subgraph, for all of them.
+    @Test(arguments: [true, false])
+    func whatARuleBuildsInTheAppliedCurrentSubgraphSurvivesTheRule(nested: Bool) {
+        let scope = makeSubgraph()
+        let other = makeSubgraph()
+        let child = makeSubgraph()
+        var frame: Attribute<Int>?
+        let rule = child.apply {
+            Attribute(Reading {
+                if nested {
+                    other.apply { scope.apply { frame = Attribute(value: 3) } }
+                } else {
+                    scope.apply { frame = Attribute(value: 3) }
+                }
+                return 0
+            })
+        }
+        #expect(scope.apply { rule.value } == 0)
+
+        child.invalidate()
+        #expect(frame!.value == 3)
+        scope.invalidate()
+        #expect(AnyWeakAttribute(frame!.identifier).attribute == nil)
+    }
+
+    @Test
+    func anApplyLeavesTheRuleTheOwnerOfWhatFollows() {
+        let live = makeSubgraph()
+        let doomed = makeSubgraph()
+        var cached: Attribute<Int>?
+        let rule = doomed.apply {
+            Attribute(Reading {
+                live.apply {}
+                cached = Attribute(value: 3)
+                return 0
+            })
+        }
+        #expect(live.apply { rule.value } == 0)
+
+        doomed.invalidate()
+        #expect(AnyWeakAttribute(cached!.identifier).attribute == nil)
+    }
+
+    @Test
+    func aSurvivorOfADeallocatedSubgraphReportsItsOwner() {
+        let owner = makeSubgraph()
+        var cached: Attribute<Int>?
+        do {
+            let reader = makeSubgraph()
+            let rule = owner.apply {
+                Attribute(Reading {
+                    cached = Attribute(value: 3)
+                    return 0
+                })
+            }
+            #expect(reader.apply { rule.value } == 0)
+            #expect(cached!.subgraph === reader)
+        }
+        #expect(cached!.value == 3)
+        #expect(cached!.subgraph === owner)
     }
 
     @Test

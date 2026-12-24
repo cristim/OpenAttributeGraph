@@ -14,6 +14,7 @@
 #include <optional>
 #include <pthread.h>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 const OAGAttribute OAGAttributeNil = OAGAttribute(OAG::AttributeID::Kind::Null);
@@ -33,7 +34,7 @@ namespace {
 thread_local OAGAttribute updatingAttribute = OAGAttributeNil;
 // The rule being updated was evaluated before and is evaluated again because an input of it changed.
 thread_local bool updatingAttributeWasStale = false;
-// The current subgraph when that evaluation started, only ever compared.
+// The current subgraph when that evaluation started, only ever compared; null inside Subgraph.apply.
 thread_local const void *updatingSubgraph = nullptr;
 }
 
@@ -49,6 +50,12 @@ extern "C" OAGAttribute OAGGraphExchangeUpdatingAttribute(OAGAttribute attribute
     const OAGAttribute previous = updatingAttribute;
     updatingAttribute = attribute;
     return previous;
+}
+
+// Used by Subgraph.apply (Subgraph.swift) with null, so that the applied subgraph owns what the body creates even if
+// it was already current. Returns the previous value to restore.
+extern "C" const void *OAGGraphExchangeUpdatingSubgraph(const void *subgraph) {
+    return std::exchange(updatingSubgraph, subgraph);
 }
 
 // True while a rule that has a value from an earlier evaluation is evaluated again because an input changed. Rules
@@ -283,7 +290,7 @@ bool is_pending_in_graph_locked(const void *graph) {
 
 // Called with attributeLock held, for a new attribute and the subgraph current at its creation. Inside a rule, a
 // subgraph applied since the evaluation started owns it. Otherwise the rule caches it, so it lives as long as the
-// rule, whoever caused the evaluation. Applying the subgraph that was already current cannot be told apart.
+// rule, whoever caused the evaluation.
 void adopt_locked(StoredAttribute *entry, OAGSubgraphRef current) {
     auto *rule = static_cast<const void *>(current) == updatingSubgraph ? findAttribute(updatingAttribute) : nullptr;
     entry->ownerSubgraph = rule != nullptr ? rule->ownerSubgraph : current;
@@ -327,7 +334,8 @@ void OAGAttributesEndUse(OAGAttribute keep) {
     if (--attributeUses == 0 && destructionPending && !handingOver) {
         // Not while destroying: a read inside destroy() must not enter the handler again.
         if (handlerGraph != nullptr && !destroyingAttributes && is_pending_in_graph_locked(handlerGraph)) {
-            // Set until the handler returns: it may use the graph before it calls the body, or never call it.
+            // Set until the handler returns: it may use the graph before it calls the body, or never call it. What it
+            // invalidates after the body waits for the next use.
             handingOver = true;
             pthread_mutex_unlock(&attributeLock);
             OAGSwiftRunOnMainThread(destroy_invalidated, &keep);
@@ -343,8 +351,8 @@ void OAGAttributesEndUse(OAGAttribute keep) {
 void OAGAttributesForgetSubgraph(OAGSubgraphRef subgraph) {
     pthread_mutex_lock(&attributeLock);
     for (auto *entry = attributes; entry != nullptr; entry = entry->next) {
-        if (entry->subgraph == subgraph) entry->subgraph = nullptr;
         if (entry->ownerSubgraph == subgraph) entry->ownerSubgraph = nullptr;
+        if (entry->subgraph == subgraph) entry->subgraph = entry->ownerSubgraph;
     }
     pthread_mutex_unlock(&attributeLock);
 }

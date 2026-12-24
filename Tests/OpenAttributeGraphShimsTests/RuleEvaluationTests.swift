@@ -127,15 +127,9 @@ struct RuleEvaluationTests {
             let caller = pthread_self()
             let observed = Log()
             graph.withMainThreadHandler({ run in
-                withoutActuallyEscaping(run) { run in
-                    let finished = DispatchSemaphore(value: 0)
-                    let thread = Thread {
-                        observed.threads.append(pthread_self())
-                        run()
-                        finished.signal()
-                    }
-                    thread.start()
-                    finished.wait()
+                runOnAnotherThread {
+                    observed.threads.append(pthread_self())
+                    run()
                 }
             }) {
                 #expect(rule.value == 8)
