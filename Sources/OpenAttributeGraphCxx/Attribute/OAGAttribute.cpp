@@ -648,7 +648,11 @@ OAGAttribute OAGGraphCreateAttribute(long index, const void *body, const void * 
                                       OAGAttributeNil, OAGAttributeNil, 0,
                                       value != nullptr ? 1u : 0u, nullptr, subgraph, graph, nullptr};
     entry->external = isRule && (OAGSwiftRuleFlags(index) & OAGAttributeTypeFlagsExternal) != 0;
-    if (entry->external) entry->needsEvaluation = false;
+    // Its value comes from outside, so there is nothing to run, for a subgraph update either.
+    if (entry->external) {
+        entry->needsEvaluation = false;
+        entry->evaluated = true;
+    }
     pthread_mutex_lock(&attributeLock);
     entry->id = nextAttributeID;
     nextAttributeID += 4;
@@ -825,12 +829,18 @@ void OAGGraphSetOutputValue(const void *value, const OAGTypeID type) {
 }
 
 // The other states (pending, main references, self modified) describe parts of an update that this graph does not have.
-OAGValueState OAGGraphGetValueState(OAGAttribute attribute) {
-    pthread_mutex_lock(&attributeLock);
+static OAGValueState value_state_locked(OAGAttribute attribute) {
     auto *entry = findAttribute(attribute);
-    // An offset or indirect attribute reads its source.
-    while (entry != nullptr && entry->parent != OAGAttributeNil) entry = findAttribute(entry->parent);
     OAGValueState state = OAGValueStateNone;
+    // Like a read: an offset or indirect attribute has the value of its source, after its dependency has run.
+    while (entry != nullptr) {
+        if (entry->storage == nullptr && entry->dependency != OAGAttributeNil) {
+            const OAGValueState dependency = value_state_locked(entry->dependency);
+            if (dependency & OAGValueStateDirty) state |= dependency & (OAGValueStateDirty | OAGValueStateMainThread);
+        }
+        if (entry->parent == OAGAttributeNil) break;
+        entry = findAttribute(entry->parent);
+    }
     if (entry != nullptr) {
         if (is_stale_locked(entry)) state |= OAGValueStateDirty;
         if (entry->updating) state |= OAGValueStateUpdating;
@@ -839,6 +849,12 @@ OAGValueState OAGGraphGetValueState(OAGAttribute attribute) {
             state |= OAGValueStateMainThread;
         }
     }
+    return state;
+}
+
+OAGValueState OAGGraphGetValueState(OAGAttribute attribute) {
+    pthread_mutex_lock(&attributeLock);
+    const OAGValueState state = value_state_locked(attribute);
     pthread_mutex_unlock(&attributeLock);
     return state;
 }

@@ -97,4 +97,17 @@ struct ValueStateTests {
             #expect(offset.valueState == .valueExists)
         }
     }
+
+    @Test
+    func anIndirectAttributeWaitsForItsDependency() {
+        withSubgraph {
+            let source = Attribute(value: 1)
+            let indirect = IndirectAttribute(source: source)
+            #expect(indirect.identifier.valueState == .valueExists)
+            indirect.dependency = Attribute(DefaultRule()).identifier
+            #expect(indirect.identifier.valueState == [.dirty, .valueExists, .mainThread])
+            #expect(indirect.value == 1)
+            #expect(indirect.identifier.valueState == .valueExists)
+        }
+    }
 }

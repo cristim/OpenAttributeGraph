@@ -167,4 +167,21 @@ struct SubgraphUpdateTests {
             #expect(body.pointee.log === log)
         }
     }
+
+    @Test
+    func aFlaggedValueFromOutsideIsNotDirty() {
+        let graph = Graph()
+        let subgraph = Subgraph(graph: graph)
+        withExtendedLifetime(graph) {
+            subgraph.apply {
+                let constant = Attribute(value: 1)
+                constant.flags = transactional
+                let input = Attribute(type: Int.self)
+                input.flags = transactional
+                #expect(!subgraph.isDirty(flags: transactional))
+                input.value = 2
+                #expect(!subgraph.isDirty(flags: transactional))
+            }
+        }
+    }
 }
