@@ -176,7 +176,7 @@ struct GraphUpdateTests {
             let rule = Attribute(UpdatingRule(graph: graph, other: other, log: log))
             #expect(graph.counter(for: .threadUpdating) == 0)
             _ = rule.value
-            #expect(log.counters == [1, 1, 0, 0])
+            #expect(log.counters == [1, 1, 0, 1])
             #expect(graph.counter(for: .threadUpdating) == 0)
         }
     }

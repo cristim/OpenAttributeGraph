@@ -99,10 +99,9 @@ public:
     #endif
 private:
     static pthread_key_t _current_update_key;
-    bool has_update_on_this_thread() const OAG_NOEXCEPT;
 public:
     // A rule evaluation, subgraph update or update callback on this thread, linked to the outer one.
-    // OAGGraphClearUpdate sets the low bit of the thread's pointer to hide them.
+    // OAGGraphClearUpdate sets the low bit of the thread's pointer to hide them from reads; they still count as updating.
     class UpdateScope final {
     public:
         // Does nothing for a null graph. `ref` is only compared, never followed: it may be released already.

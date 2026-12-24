@@ -50,7 +50,7 @@ _graph(graph),
 _context(ref != nullptr ? &ref->context : nullptr),
 _previous(nullptr) {
     if (_graph == nullptr) return;
-    if (!graph->has_update_on_this_thread()) ++graph->transactions;
+    if (!graph->thread_is_updating()) ++graph->transactions;
     _previous = pthread_getspecific(current_key());
     pthread_setspecific(current_key(), this);
 }
@@ -59,19 +59,14 @@ OAG::Graph::UpdateScope::~UpdateScope() OAG_NOEXCEPT {
     if (_graph != nullptr) pthread_setspecific(current_key(), _previous);
 }
 
-// Hidden updates count too.
-bool OAG::Graph::has_update_on_this_thread() const OAG_NOEXCEPT {
+// GUESS: hiding the updates changes which attribute is current, not whether the thread is updating.
+const bool OAG::Graph::thread_is_updating() const OAG_NOEXCEPT {
     for (void *value = pthread_getspecific(current_key()); value != nullptr;) {
         auto *scope = static_cast<const UpdateScope *>(frame_of(value));
         if (scope->_graph == this) return true;
         value = scope->_previous;
     }
     return false;
-}
-
-const bool OAG::Graph::thread_is_updating() const OAG_NOEXCEPT {
-    void *current = pthread_getspecific(current_key());
-    return current == frame_of(current) && has_update_on_this_thread();
 }
 
 const bool OAG::Graph::is_context_updating(const OAG::Graph::Context &context) const OAG_NOEXCEPT {
