@@ -22,7 +22,6 @@ std::vector<OAGAttribute> OAGAttributesOfSubgraphs(const std::vector<OAGSubgraph
                                                    bool onlyDirty);
 void OAGAttributesInvalidateSubgraph(OAGSubgraphRef subgraph);
 void OAGAttributesForgetSubgraph(OAGSubgraphRef subgraph);
-OAGTypeID OAGAttributeValueType(OAGAttribute attribute);
 
 extern "C" void *swift_retain(void *object);
 extern "C" void swift_release(void *object);
@@ -465,7 +464,8 @@ void OAGSubgraphUpdate(OAGSubgraphRef cf_subgraph, OAGAttributeFlags flags) {
             return;
         }
         for (OAGAttribute attribute : dirty) {
-            OAGGraphGetValue(attribute, 0, OAGAttributeValueType(attribute));
+            // GUESS: an update inside a rule is no read of that rule.
+            OAGGraphUpdateValue(attribute);
         }
     }
 }

@@ -610,14 +610,6 @@ void OAGAttributesInvalidateSubgraph(OAGSubgraphRef subgraph) {
     pthread_mutex_unlock(&attributeLock);
 }
 
-OAGTypeID OAGAttributeValueType(OAGAttribute attribute) {
-    pthread_mutex_lock(&attributeLock);
-    auto *entry = findAttribute(attribute);
-    const OAGTypeID type = entry != nullptr ? reinterpret_cast<OAGTypeID>(entry->type) : nullptr;
-    pthread_mutex_unlock(&attributeLock);
-    return type;
-}
-
 namespace {
 // Called with attributeLock held. Records what a read of `attribute` would: an input of `owner` in its source and in
 // the dependencies on the way there.

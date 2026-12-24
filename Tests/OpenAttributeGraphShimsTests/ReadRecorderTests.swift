@@ -466,6 +466,33 @@ struct ReadRecorderTests {
     }
 
     @Test
+    func aSubgraphUpdateInsideARuleIsNoInput() {
+        let graph = Graph()
+        Subgraph(graph: graph).apply {
+            let log = Log()
+            let source = Attribute(value: 1)
+            let updated = Subgraph(graph: graph)
+            let inner = updated.apply { Attribute(BodyRule {
+                log.child += 1
+                return source.value
+            }) }
+            inner.flags = AnyAttribute.Flags(rawValue: 1)
+            let outer = Attribute(BodyRule {
+                log.owner += 1
+                Graph.withoutUpdate { updated.update(flags: AnyAttribute.Flags(rawValue: 1)) }
+                return log.owner
+            })
+            #expect(outer.value == 1)
+            #expect(log.child == 1)
+
+            source.value = 2
+            #expect(outer.value == 1)
+            withExtendedLifetime(updated) {}
+        }
+        withExtendedLifetime(graph) {}
+    }
+
+    @Test
     func aReadInsideSubgraphApplyIsNoInput() {
         let graph = Graph()
         Subgraph(graph: graph).apply {
