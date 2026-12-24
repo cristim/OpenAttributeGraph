@@ -5,6 +5,7 @@
 #include <OpenAttributeGraph/OAGAttribute.h>
 #include <OpenAttributeGraph/OAGSubgraph.h>
 #include "AttributeUse.hpp"
+#include "../Graph/OAGTree.hpp"
 #include <OpenAttributeGraphCxx/Attribute/AttributeID.hpp>
 #include <OpenAttributeGraphCxx/Data/ClosureFunction.hpp>
 #include <OpenAttributeGraphCxx/Graph/Graph.hpp>
@@ -284,6 +285,7 @@ void destroy_invalidated_locked(OAGAttribute keep) {
             removed.insert(entry->id);
             batch.push_back(entry);
         }
+        OAGTreeForgetAttributes(removed);
         for (auto *entry = attributes; entry != nullptr; entry = entry->next) {
             for (auto **cursor = &entry->observers; *cursor != nullptr;) {
                 auto *observer = *cursor;
@@ -737,6 +739,7 @@ OAGAttribute OAGGraphCreateAttribute(long index, const void *body, const void * 
     adopt_locked(entry, subgraph);
     const OAGAttribute id = entry->id;
     pthread_mutex_unlock(&attributeLock);
+    OAGTreeAddNode(id);
     return id;
 }
 

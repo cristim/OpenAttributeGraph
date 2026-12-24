@@ -9,7 +9,6 @@
 #include <OpenAttributeGraphCxx/Graph/Graph.hpp>
 #include <OpenAttributeGraphCxx/Attribute/AttributeID.hpp>
 #include <OpenAttributeGraphCxx/Data/ClosureFunction.hpp>
-namespace OAG { namespace swift { class metadata; } }
 #include <pthread.h>
 
 typedef struct OAG_BRIDGED_TYPE(id) OAGSubgraphStorage * OAGSubgraphRef;
@@ -63,10 +62,6 @@ public:
     
     OAGUniqueID add_observer(OAG::ClosureFunction<void> observer) const OAG_NOEXCEPT;
     void remove_observer(OAGUniqueID observerID) const OAG_NOEXCEPT;
-
-    void begin_tree(OAG::AttributeID id, OAG::swift::metadata const *type, uint32_t flags) const OAG_NOEXCEPT;
-    void add_tree_value(OAG::AttributeID id, OAG::swift::metadata const *type, const char* key, uint32_t flags) const OAG_NOEXCEPT;
-    void end_tree(OAG::AttributeID id) const OAG_NOEXCEPT;
 
     // MARK: - Init and deinit
     

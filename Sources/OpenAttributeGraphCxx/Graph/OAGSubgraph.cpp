@@ -10,6 +10,7 @@
 #include <OpenAttributeGraphCxx/Misc/assert.hpp>
 #include <OpenAttributeGraphCxx/Misc/env.hpp>
 #include "../Attribute/AttributeUse.hpp"
+#include "OAGTree.hpp"
 #include <pthread.h>
 #include <dispatch/dispatch.h>
 #include <algorithm>
@@ -112,6 +113,7 @@ void invalidate_subtree(OAGSubgraphRef root) {
         links[subgraph].childTags.clear();
     }
     pthread_mutex_unlock(&linksLock);
+    OAGTreeForgetSubgraphs(doomed);
     for (OAGSubgraphRef subgraph : doomed) {
         OAGAttributesInvalidateSubgraph(subgraph);
         if (subgraph->subgraph != nullptr) subgraph->subgraph->setInvalid(true);
@@ -462,22 +464,27 @@ void OAGSubgraphSetShouldRecordTree() {
 }
 
 void OAGSubgraphBeginTreeElement(OAGAttribute attribute, OAGTypeID type, uint32_t flags) {
-    OAG::Subgraph * subgraph = OAG::Subgraph::get_current();
-    if (subgraph) {
-        subgraph->begin_tree(attribute, reinterpret_cast<OAG::swift::metadata const*>(type), flags);
+    if (!OAGSubgraphShouldRecordTree()) return;
+    const OAGSubgraphRef subgraph = OAGSubgraphGetCurrent();
+    // An invalidated subgraph already gave up its records and would keep new ones for ever.
+    if (subgraph != nullptr && !OAGSubgraphIsInvalidated(subgraph)) {
+        OAGTreeBeginElement(subgraph, attribute, type, flags);
     }
 }
 
 void OAGSubgraphAddTreeValue(OAGAttribute attribute, OAGTypeID type, const char * key, uint32_t flags) {
-    OAG::Subgraph * subgraph = OAG::Subgraph::get_current();
-    if (subgraph) {
-        subgraph->add_tree_value(attribute, reinterpret_cast<OAG::swift::metadata const*>(type), key, flags);
-    }
+    if (OAGSubgraphShouldRecordTree()) OAGTreeAddValue(attribute, type, key, flags);
 }
 
 void OAGSubgraphEndTreeElement(OAGAttribute attribute) {
-    OAG::Subgraph * subgraph = OAG::Subgraph::get_current();
-    if (subgraph) {
-        subgraph->end_tree(attribute);
-    }
+    OAGTreeEndElement(attribute);
+}
+
+OAGTreeElement OAGSubgraphGetTreeRoot(OAGSubgraphRef cf_subgraph) {
+    return OAGTreeGetRoot(cf_subgraph);
+}
+
+// GUESS: the owner is an attribute. The elements of the subgraph hang below the element of that attribute.
+void OAGSubgraphSetTreeOwner(OAGSubgraphRef cf_subgraph, OAGAttribute owner) {
+    if (!OAGSubgraphIsInvalidated(cf_subgraph)) OAGTreeSetOwner(cf_subgraph, owner);
 }
