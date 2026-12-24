@@ -42,6 +42,26 @@ private struct HiddenOutputRule: StatefulRule {
     }
 }
 
+/// Its first evaluation reads through another rule, which reads the input as this one; later ones read it directly.
+private struct LendingRule: StatefulRule {
+    typealias Value = Int
+
+    @Attribute var trigger: Int
+    @Attribute var input: Int
+    let log: Log
+
+    mutating func updateValue() {
+        _ = trigger
+        if hasValue {
+            log.changed.append($input.changedValue().changed)
+        } else {
+            let lender = attribute.identifier
+            let input = $input
+            value = Attribute(BodyRule { AnyRuleContext(attribute: lender)[input] }).value
+        }
+    }
+}
+
 private struct Proxy {
     var owner: AnyAttribute
     var size: Attribute<Int>
@@ -439,6 +459,65 @@ struct ReadRecorderTests {
     }
 
     @Test
+    func aReadThroughARunningRuleThatIsNotCurrentCountsAsItsRead() {
+        let graph = Graph()
+        Subgraph(graph: graph).apply {
+            let log = Log()
+            let trigger = Attribute(value: 1)
+            let input = Attribute(value: 1)
+            let rule = Attribute(LendingRule(trigger: trigger, input: input, log: log))
+            #expect(rule.value == 1)
+
+            trigger.value = 2
+            _ = rule.value
+            #expect(log.changed == [false])
+        }
+        withExtendedLifetime(graph) {}
+    }
+
+    @Test
+    func aReadInsideAContextUpdateCountsAsTheRulesRead() {
+        let graph = Graph()
+        Subgraph(graph: graph).apply {
+            let source = Attribute(value: 1)
+            let rule = Attribute(BodyRule { 0 })
+            let context = AnyRuleContext(attribute: rule.identifier)
+            #expect(rule.value == 0)
+
+            context.update { _ = source.value }
+            #expect(context.changedValue(of: source).changed == false)
+        }
+        withExtendedLifetime(graph) {}
+    }
+
+    @Test
+    func aCachedReadThatFindsOneIsAnInputOfItsOwner() {
+        let graph = Graph()
+        Subgraph(graph: graph).apply {
+            let log = Log()
+            let source = Attribute(value: 1)
+            let creator = Attribute(value: 0)
+            let owner = Attribute(BodyRule {
+                log.owner += 1
+                return log.owner
+            })
+            #expect(DoubleRule(source: source).cachedValue(owner: creator.identifier) == 2)
+            let reader = Attribute(BodyRule {
+                log.child += 1
+                return DoubleRule(source: source).cachedValueIfExists(owner: owner.identifier) ?? -1
+            })
+            #expect(owner.value == 1)
+            #expect(reader.value == 2)
+
+            source.value = 3
+            #expect(owner.value == 2)
+            #expect(reader.value == 2)
+            #expect(log.child == 1)
+        }
+        withExtendedLifetime(graph) {}
+    }
+
+    @Test
     func aReadInsideWithoutUpdateIsNoInput() {
         let graph = Graph()
         Subgraph(graph: graph).apply {
@@ -446,21 +525,24 @@ struct ReadRecorderTests {
             let shown = Attribute(value: 10)
             let hidden = Attribute(value: 1)
             let cached = Attribute(value: 1)
+            let weakly = Attribute(value: 100)
+            let weakReference = WeakAttribute(weakly)
             let rule = Attribute(BodyRule {
                 log.owner += 1
                 return shown.value + Graph.withoutUpdate {
-                    hidden.value + DoubleRule(source: cached).cachedValue(owner: nil)
+                    hidden.value + DoubleRule(source: cached).cachedValue(owner: nil) + (weakReference.value ?? 0)
                 }
             })
-            #expect(rule.value == 13)
+            #expect(rule.value == 113)
 
             hidden.value = 2
             cached.value = 3
-            #expect(rule.value == 13)
+            weakly.value = 200
+            #expect(rule.value == 113)
             #expect(log.owner == 1)
 
             shown.value = 20
-            #expect(rule.value == 28)
+            #expect(rule.value == 228)
         }
         withExtendedLifetime(graph) {}
     }
