@@ -199,6 +199,7 @@ bool is_identifier(char c) {
 std::string unqualified(const std::string &name) {
     std::string result;
     size_t i = 0;
+    bool after_self = false;
     while (i < name.size()) {
         if (name.compare(i, 16, "(unknown context") == 0) {
             size_t end = name.find(").", i);
@@ -223,8 +224,9 @@ std::string unqualified(const std::string &name) {
             ++end;
         }
         // A constraint on an existential names its associated type as Self.Module.Protocol.Name.
-        bool starts_path = i == 0 || name[i - 1] != '.' || (i >= 5 && name.compare(i - 5, 5, "Self.") == 0);
-        bool is_module = starts_path && end < name.size() && name[end] == '.' && name.compare(i, end - i, "Self") != 0;
+        bool starts_path = i == 0 || name[i - 1] != '.' || after_self;
+        after_self = name.compare(i, end - i, "Self") == 0;
+        bool is_module = starts_path && end < name.size() && name[end] == '.' && !after_self;
         if (is_module) {
             i = end + 1;
         } else {

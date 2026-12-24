@@ -78,6 +78,7 @@ private struct Ünit {
 private protocol P {}
 private protocol Q {}
 protocol Primary<Element> { associatedtype Element }
+enum MySelf { enum Inner { struct Deep {} } }
 
 /// The metadata of a type, also of a noncopyable one, which has no `Any.Type`.
 private func metadata<T: ~Copyable>(of _: T.Type) -> UnsafeRawPointer {
@@ -232,6 +233,7 @@ struct TypeFieldsTests {
         #expect(Metadata((any P & Q).self).description == "P & Q")
         #expect(Metadata(Any.self).description == "Any")
         #expect(Metadata((any Primary<Int>).self).description == "any Primary<Self.Primary.Element == Int>")
+        #expect(Metadata(MySelf.Inner.Deep.self).description == "MySelf.Inner.Deep")
         #expect(Metadata(Int.Type.self).description == "Int.Type")
         #expect(Metadata(Int.InExtension.self).description == "Int.InExtension")
         func variadic(_: Int...) {}
