@@ -53,7 +53,7 @@ bool apply_fields(const void *type_id, OAGTypeApplyOptions options, Body body) {
             }
             return false;
         }
-        if (!body(member.name.c_str(), is_enum ? 0 : member.offset, member.type)) {
+        if (!body(member.name, member.offset, member.type)) {
             return false;
         }
     }

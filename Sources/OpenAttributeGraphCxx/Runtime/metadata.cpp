@@ -11,6 +11,8 @@
 #include <algorithm>
 #include <cctype>
 #include <cstring>
+#include <mutex>
+#include <unordered_set>
 
 using OAG::swift::field;
 using OAG::swift::metadata;
@@ -158,6 +160,14 @@ void read_class_fields(const Metadata *type, std::vector<field> &fields) {
     }
 }
 
+// Tuple labels are not stored as C strings: one copy of each is kept for good.
+const char *permanent(const std::string &name) {
+    static std::mutex mutex;
+    static auto &names = *new std::unordered_set<std::string>();
+    std::lock_guard lock(mutex);
+    return names.insert(name).first->c_str();
+}
+
 void read_tuple_fields(const TupleTypeMetadata *tuple, std::vector<field> &fields) {
     // Each label ends with a space, and an element without one has only the space.
     const char *labels = tuple->Labels;
@@ -176,7 +186,7 @@ void read_tuple_fields(const TupleTypeMetadata *tuple, std::vector<field> &field
         }
         auto &element = tuple->getElement(i);
         fields.push_back(
-            {std::move(name), static_cast<const metadata *>(element.Type), element.Offset, false, true, true});
+            {permanent(name), static_cast<const metadata *>(element.Type), element.Offset, false, true, true});
     }
 }
 
@@ -372,7 +382,10 @@ void metadata::signature(uint8_t (&bytes)[20]) const {
     std::vector<field> fields;
     if (read_fields(fields)) {
         for (auto &member : fields) {
-            content += ';' + member.name + ':' + (member.type ? member.type->name(true).data : "?");
+            content += ';';
+            content += member.name;
+            content += ':';
+            content += member.type ? member.type->name(true).data : "?";
             add(member.offset);
             add(member.indirect * 2 + member.strong);
         }

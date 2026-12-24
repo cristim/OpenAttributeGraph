@@ -26,7 +26,7 @@ class metadata;
 
 /// A stored property, a tuple element or the payload of an enum case.
 struct field {
-    std::string name;
+    const char *name;     // lives as long as the process: callers keep it
     const metadata *type; // nullptr: the type cannot be resolved
     size_t offset; // the tag, for an enum case
     bool indirect; // the enum payload is in a box
@@ -108,6 +108,7 @@ public:
     /// The name of the type without module names.
     void append_description(CFMutableStringRef description) const OAG_NOEXCEPT;
 }; /* OAG::swift::metadata */
+
 /// A copy of an enum value, projected to its payload so that the original is not modified.
 class payload_copy {
     const field &_case;

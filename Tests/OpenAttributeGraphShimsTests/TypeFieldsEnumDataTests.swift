@@ -8,11 +8,6 @@ private struct Empty {}
 
 private final class Object {}
 
-private enum Single {
-    case value(Object)
-    case none
-}
-
 private enum Multi: Equatable {
     case int(Int)
     case text(String)
@@ -94,8 +89,42 @@ struct TypeFieldsEnumDataTests {
             return true
         }
         #expect(result)
-        #expect(found == ["void: () @0", "empty: Empty @0", "thin: Int.Type @0"])
+        #expect(found == ["void: () @0", "empty: Empty @2", "thin: Int.Type @3"])
         #expect(!Metadata(NoPayloads.self).forEachField(options: .enumerateEnumCases) { _, _, _ in true })
+    }
+
+    /// The offset of a case is its tag: callers match it against the tag of a value.
+    @Test
+    func caseTags() {
+        enum SinglePayload {
+            case none
+            case value(Object)
+        }
+        enum EmptyFirst {
+            case first
+            case second(Void)
+            case third(Int)
+            case fourth
+            case fifth(String)
+        }
+        func check<T>(_ values: [(name: String, value: T)]) {
+            var offsets: [String: Int] = [:]
+            _ = Metadata(T.self).forEachField(options: .enumerateEnumCases) { name, offset, _ in
+                offsets[String(cString: name)] = offset
+                return true
+            }
+            #expect(offsets.count == values.count)
+            for (name, value) in values {
+                var value = value
+                let tag = withUnsafeMutablePointer(to: &value) { Metadata(T.self).enumTag($0) }
+                #expect(offsets[name] == Int(tag), "\(name)")
+            }
+        }
+        check([("value", SinglePayload.value(Object()))])
+        check([("int", Multi.int(1)), ("text", .text(""))])
+        check([("second", EmptyFirst.second(())), ("third", .third(1)), ("fifth", .fifth(""))])
+        check([("leaf", Tree.leaf(1)), ("node", .node(.end, .end))])
+        check([("next", Chain.next(1))])
     }
 
     @Test

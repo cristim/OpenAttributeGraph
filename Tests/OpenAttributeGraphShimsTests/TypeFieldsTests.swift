@@ -131,6 +131,32 @@ struct TypeFieldsTests {
     }
 
     @Test
+    func namesOutliveTheWalk() {
+        struct Kept {
+            var a = 1
+            var aFieldNameThatIsLongerThanAnInlineStringBuffer = 2
+        }
+        func names(of type: Any.Type) -> [UnsafePointer<Int8>] {
+            var found: [UnsafePointer<Int8>] = []
+            _ = Metadata(type).forEachField(options: []) { name, _, _ in
+                found.append(name)
+                return true
+            }
+            return found
+        }
+        let tuple = (aTupleLabelThatIsLongerThanAnInlineStringBuffer: 1, 2).self
+        let ofStruct = names(of: Kept.self)
+        let ofTuple = names(of: type(of: tuple))
+        for other: Any.Type in [ZeroSized.self, (b: Int, anotherLabelOfAboutTheSameLengthAsTheFirstOne: Int).self] {
+            _ = names(of: other)
+        }
+        #expect(ofStruct.map { String(cString: $0) } == ["a", "aFieldNameThatIsLongerThanAnInlineStringBuffer"])
+        #expect(ofTuple.map { String(cString: $0) } == ["aTupleLabelThatIsLongerThanAnInlineStringBuffer", ".1"])
+        // One copy of a label, not one per walk.
+        #expect(names(of: type(of: tuple)) == ofTuple)
+    }
+
+    @Test
     func classFields() {
         #expect(fields(of: References.self, options: .enumerateClassFields) == (true, [
             "weakly: Optional<References> @16", "unownedly: References @24",
