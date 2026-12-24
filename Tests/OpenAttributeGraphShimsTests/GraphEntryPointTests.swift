@@ -82,7 +82,7 @@ struct GraphEntryPointTests {
     @Test
     func retainedClosureKeepsItsContext() {
         weak var weakToken: Token?
-        let storage: _OAGClosureStorage
+        let storage: OAGClosureStorage
         do {
             let token = Token()
             weakToken = token
@@ -196,10 +196,10 @@ private func createAttribute(_ index: Int, _ body: UnsafeRawPointer, _ value: Un
 private func withoutUpdate(_ body: () -> Void)
 
 @_silgen_name("OAGRetainClosure")
-private func retainClosure(_ body: @escaping (UnsafeMutableRawPointer, AnyAttribute) -> Void) -> _OAGClosureStorage
+private func retainClosure(_ body: @escaping (UnsafeMutableRawPointer, AnyAttribute) -> Void) -> OAGClosureStorage
 
 @_silgen_name("OAGReleaseClosure")
-private func releaseClosure(_ closure: _OAGClosureStorage)
+private func releaseClosure(_ closure: OAGClosureStorage)
 
 #if OPENATTRIBUTEGRAPH_TEST_HOOKS
 @_silgen_name("OAGRuleTypeRetainCountForTesting")
