@@ -255,4 +255,22 @@ struct CompareValuesLayoutTests {
             }
         }
     }
+
+    @Test
+    func overriddenEqualityDecidesInEveryModeAndInsideOtherValues() {
+        struct Target { var value: Int }
+        struct Wrapper { var target: Target; var other: Int }
+        let descriptor = Metadata(Target.self).nominalDescriptor!
+        let a = Wrapper(target: Target(value: 1), other: 1)
+        let b = Wrapper(target: Target(value: 3), other: 1)
+        #expect(!compareValues(a, b, mode: .bitwise))
+        __OAGOverrideEqualityForTypeDescriptor(descriptor, { lhs, rhs, _ in
+            lhs.load(as: Int.self) % 2 == rhs.load(as: Int.self) % 2
+        }, nil)
+        #expect(compareValues(a, b, mode: .bitwise))
+        #expect(compareValues(a.target, b.target))
+        #expect(!compareValues(a.target, Target(value: 2), mode: .bitwise))
+        __OAGOverrideEqualityForTypeDescriptor(descriptor, nil, nil)
+        #expect(!compareValues(a, b, mode: .bitwise))
+    }
 }

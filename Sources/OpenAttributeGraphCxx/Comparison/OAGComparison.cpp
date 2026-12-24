@@ -23,9 +23,15 @@ extern "C" const char equatable_descriptor __asm__(OAG_STRINGIFY(__USER_LABEL_PR
 
 namespace {
 
+/// The equality set with OAGOverrideEqualityForTypeDescriptor.
+struct Equality {
+    bool (*equals)(const void *, const void *, const void *) = nullptr;
+    const void *context = nullptr;
+};
+
 /// How to compare two values of one type in one mode.
 struct Layout {
-    enum class Kind { Bytes, Equatable, Fields, Enum, Existential, ClassExistential };
+    enum class Kind { Bytes, Equatable, Custom, Fields, Enum, Existential, ClassExistential };
 
     struct Item {
         size_t offset;
@@ -38,6 +44,7 @@ struct Layout {
     OAGComparisonMode mode;
     const WitnessTable *equatable = nullptr;
     std::vector<uintptr_t> isolation;     // Equatable: the execution context of an isolated conformance
+    Equality custom;                      // Custom
     std::vector<Item> items;              // Fields
     std::vector<field> cases;             // Enum: the payload cases
     std::vector<const Layout *> payloads; // Enum: nullptr for indirect and unresolved payloads
@@ -81,6 +88,8 @@ bool compare(const Layout &layout, const unsigned char *lhs, const unsigned char
         auto equals = reinterpret_cast<const Equals *>(layout.equatable)[1];
         return equals(lhs, rhs, type, type, layout.equatable) & 1;
     }
+    case Layout::Kind::Custom:
+        return layout.custom.equals(lhs, rhs, layout.custom.context);
     case Layout::Kind::Fields:
         for (auto &item : layout.items) {
             const unsigned char *a = lhs + item.offset, *b = rhs + item.offset;
@@ -183,6 +192,10 @@ bool find_equatable(Layout &layout) {
 void build(Layout &layout) {
     const metadata *type = layout.type;
     auto mode = layout.mode;
+    if (layout.custom.equals != nullptr) {
+        layout.kind = Layout::Kind::Custom;
+        return;
+    }
     // Reflection records a noncopyable field as (), and an enum payload cannot be copied to be projected.
     if (!type->is_copyable()) {
         return;
@@ -242,7 +255,14 @@ struct Cache {
     // The key is the type metadata, which is pointer aligned, plus the mode in the low bits.
     std::unordered_map<uintptr_t, const Layout *> layouts;
     std::unordered_map<const void *, OAGComparisonMode> overrides;
+    std::unordered_map<const void *, Equality> equalities;
     uint64_t generation = 0;
+
+    // Old layouts may be in use, so they are dropped from the cache but not freed. Called with `mutex` held.
+    void drop_layouts() {
+        layouts.clear();
+        ++generation;
+    }
 
     static Cache &shared() {
         static Cache *cache = new Cache();
@@ -256,6 +276,7 @@ const Layout *layout_for(const metadata *type, OAGComparisonMode mode) {
     while (true) {
         uint64_t generation;
         auto effective_mode = mode;
+        Equality custom;
         {
             std::shared_lock lock(cache.mutex);
             if (auto found = cache.layouts.find(key); found != cache.layouts.end()) {
@@ -266,11 +287,15 @@ const Layout *layout_for(const metadata *type, OAGComparisonMode mode) {
                 if (auto found = cache.overrides.find(descriptor); found != cache.overrides.end()) {
                     effective_mode = found->second;
                 }
+                if (auto found = cache.equalities.find(descriptor); found != cache.equalities.end()) {
+                    custom = found->second;
+                }
             }
         }
         auto layout = new Layout();
         layout->type = type;
         layout->mode = effective_mode;
+        layout->custom = custom;
         // Built unlocked: it recurses and calls into the runtime.
         build(*layout);
         std::unique_lock lock(cache.mutex);
@@ -329,7 +354,18 @@ void OAGOverrideComparisonForTypeDescriptor(void *descriptor, OAGComparisonMode 
     Cache &cache = Cache::shared();
     std::unique_lock lock(cache.mutex);
     cache.overrides[descriptor] = clamped_mode(mode);
-    // Old layouts may be in use, so they are dropped from the cache but not freed.
-    cache.layouts.clear();
-    ++cache.generation;
+    cache.drop_layouts();
+}
+
+void OAGOverrideEqualityForTypeDescriptor(const void *descriptor,
+                                          bool (*equals)(const void *, const void *, const void *),
+                                          const void *context) {
+    Cache &cache = Cache::shared();
+    std::unique_lock lock(cache.mutex);
+    if (equals != nullptr) {
+        cache.equalities[descriptor] = {equals, context};
+    } else {
+        cache.equalities.erase(descriptor);
+    }
+    cache.drop_layouts();
 }
