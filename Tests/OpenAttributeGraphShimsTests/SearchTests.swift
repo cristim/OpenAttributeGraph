@@ -103,14 +103,16 @@ struct SearchTests {
         #expect(reader.value == 1)
 
         var result: [AnyAttribute] = []
+        var readDuringSearch = 0
         #expect(!source.identifier.breadthFirstSearch(options: .searchOutputs) {
             result.append($0)
             subgraph.invalidate()
             // Still usable: nothing is destroyed until the search is over.
-            #expect(source.value == 1)
+            readDuringSearch = source.value
             return false
         })
         #expect(result == [source.identifier])
+        #expect(readDuringSearch == 1)
         withExtendedLifetime(graph) {}
     }
 
