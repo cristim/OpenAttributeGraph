@@ -250,7 +250,7 @@ void build(Layout &layout) {
     }
 }
 
-struct Cache {
+struct LayoutCache {
     std::shared_mutex mutex;
     // The key is the type metadata, which is pointer aligned, plus the mode in the low bits.
     std::unordered_map<uintptr_t, const Layout *> layouts;
@@ -264,14 +264,14 @@ struct Cache {
         ++generation;
     }
 
-    static Cache &shared() {
-        static Cache *cache = new Cache();
+    static LayoutCache &shared() {
+        static LayoutCache *cache = new LayoutCache();
         return *cache;
     }
 };
 
 const Layout *layout_for(const metadata *type, OAGComparisonMode mode) {
-    Cache &cache = Cache::shared();
+    LayoutCache &cache = LayoutCache::shared();
     uintptr_t key = reinterpret_cast<uintptr_t>(type) | mode;
     while (true) {
         uint64_t generation;
@@ -351,7 +351,7 @@ const unsigned char *_Nullable OAGPrefetchCompareValues(OAGTypeID type_id,
 }
 
 void OAGOverrideComparisonForTypeDescriptor(void *descriptor, OAGComparisonMode mode) {
-    Cache &cache = Cache::shared();
+    LayoutCache &cache = LayoutCache::shared();
     std::unique_lock lock(cache.mutex);
     cache.overrides[descriptor] = clamped_mode(mode);
     cache.drop_layouts();
@@ -360,7 +360,7 @@ void OAGOverrideComparisonForTypeDescriptor(void *descriptor, OAGComparisonMode 
 void OAGOverrideEqualityForTypeDescriptor(const void *descriptor,
                                           bool (*equals)(const void *, const void *, const void *),
                                           const void *context) {
-    Cache &cache = Cache::shared();
+    LayoutCache &cache = LayoutCache::shared();
     std::unique_lock lock(cache.mutex);
     if (equals != nullptr) {
         cache.equalities[descriptor] = {equals, context};
