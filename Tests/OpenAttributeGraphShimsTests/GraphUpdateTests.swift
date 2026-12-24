@@ -152,7 +152,8 @@ struct GraphUpdateTests {
     func invalidatingAllValuesRunsTheRulesOfThatGraphAgain() {
         let other = Graph()
         let otherLog = Log()
-        let kept = Subgraph(graph: other).apply { Attribute(PairRule(log: otherLog)) }
+        let subgraph = Subgraph(graph: other)
+        let kept = subgraph.apply { Attribute(PairRule(log: otherLog)) }
         _ = kept.value
         withGraph { graph in
             let log = Log()
@@ -165,7 +166,7 @@ struct GraphUpdateTests {
             #expect(rule.value.second == 2)
             #expect(kept.hasValue)
         }
-        withExtendedLifetime(other) {}
+        withExtendedLifetime((other, subgraph)) {}
     }
 
     @Test
