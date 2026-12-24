@@ -384,6 +384,15 @@ void OAGGraphSetIndirectAttribute(OAGAttribute attribute1, OAGAttribute attribut
     pthread_mutex_unlock(&attributeLock);
 }
 
+namespace {
+// Swift's address of a value without data, such as Void or a rule without stored properties, is arbitrary and can be
+// null. Where the Swift side always passes a value, null therefore stands for such a one.
+const void *address_of_value(const void *value, const OAG::swift::metadata *type) {
+    if (value != nullptr || type == nullptr || type->getValueWitnesses()->getSize() != 0) return value;
+    return reinterpret_cast<const void *>(static_cast<uintptr_t>(type->getValueWitnesses()->getAlignment()));
+}
+}
+
 OAGAttribute OAGGraphCreateAttribute(long index, const void *body, const void * value) {
     const bool isRule = (index & 1) != 0;
     auto *type = reinterpret_cast<const OAG::swift::metadata *>(
@@ -402,8 +411,11 @@ OAGAttribute OAGGraphCreateAttribute(long index, const void *body, const void * 
     }
     void *bodyStorage = nullptr;
     const OAG::swift::metadata *bodyType = nullptr;
-    if (isRule && body != nullptr) {
+    if (isRule) {
         bodyType = reinterpret_cast<const OAG::swift::metadata *>(OAGSwiftRuleBodyMetadata(index));
+        body = address_of_value(body, bodyType);
+    }
+    if (body != nullptr && bodyType != nullptr) {
         const auto *bodyWitnesses = bodyType->getValueWitnesses();
         const size_t bodyAlignment = std::max<size_t>(bodyWitnesses->getAlignment(), sizeof(void *));
         const size_t bodySize = std::max<size_t>(bodyWitnesses->getStride(), 1);
@@ -504,6 +516,7 @@ const OAGValue OAGGraphGetValue(OAGAttribute attribute, OAGValueOptions options,
 }
 
 bool OAGGraphSetValue(OAGAttribute attribute, const void *value, OAGTypeID type) {
+    value = address_of_value(value, reinterpret_cast<const OAG::swift::metadata *>(type));
     pthread_mutex_lock(&attributeLock);
     auto *entry = findAttribute(attribute);
     const OAGAttribute parent = entry != nullptr ? entry->parent : OAGAttributeNil;
