@@ -67,6 +67,105 @@ private struct DoubleRule: Rule, Hashable {
     var value: Int { source.value * 2 }
 }
 
+private struct Layout {
+    var owner: AnyAttribute
+    var child: Attribute<Layout>?
+    var leaf: Int
+}
+
+private struct LayoutRule: StatefulRule {
+    typealias Value = Layout
+
+    let child: Attribute<Layout>?
+    let source: Attribute<Int>
+    let log: Log
+
+    mutating func updateValue() {
+        log.owner += 1
+        value = Layout(owner: attribute.identifier, child: child, leaf: child == nil ? source.value : 0)
+    }
+}
+
+/// Like a layout computer: the children are read later, through the context of the rule that made the layout.
+private func size(of layout: Layout) -> Int {
+    layout.child.map { size(of: AnyRuleContext(attribute: layout.owner)[$0]) } ?? layout.leaf
+}
+
+private struct Pair {
+    var first: Int
+    var second: Int
+}
+
+private final class Readers {
+    var attributes: [Attribute<Int>] = []
+    var lender: Attribute<Int>?
+}
+
+/// Reads its readers, which read it, while it runs again: they are handed its old value.
+private struct CycleRule: StatefulRule {
+    typealias Value = Pair
+
+    @Attribute var source: Int
+    let readers: Readers
+
+    mutating func updateValue() {
+        let read = source
+        if hasValue {
+            for reader in readers.attributes { _ = reader.value }
+            if let lender = readers.lender {
+                _ = lender.value
+                _ = AnyRuleContext(attribute: lender.identifier)[attribute]
+            }
+        }
+        value = Pair(first: 0, second: read)
+    }
+}
+
+private struct AskingRule: StatefulRule {
+    typealias Value = Int
+
+    @Attribute var input: Pair
+    let log: Log
+
+    mutating func updateValue() {
+        if hasValue { log.changed.append(Graph.anyInputsChanged(excluding: [])) }
+        value = hasValue && log.changed.last == false ? value : input.second
+    }
+}
+
+private final class Switches {
+    var reads = true
+}
+
+private struct SwitchedRule: StatefulRule {
+    typealias Value = Int
+
+    @Attribute var trigger: Int
+    let input: Attribute<Int>
+    let switches: Switches
+    let log: Log
+
+    mutating func updateValue() {
+        log.owner += 1
+        _ = trigger
+        if switches.reads { _ = input.value }
+        value = log.owner
+    }
+}
+
+private struct OnceRule: StatefulRule {
+    typealias Value = Int
+
+    @Attribute var source: Int
+
+    mutating func updateValue() {
+        if !hasValue {
+            _ = source
+            value = 0
+        }
+    }
+}
+
 /// Reads the size through the proxy, as a view body that uses a GeometryProxy does.
 private func makeChild(of proxy: Attribute<Proxy>, log: Log) -> Attribute<Int> {
     Attribute(BodyRule {
@@ -99,7 +198,7 @@ struct ReadRecorderTests {
     }
 
     @Test
-    func anInputThatChangesDuringTheReadCostsOneMorePass() {
+    func anOwnerThatRanAfterTheInputChangedStaysFresh() {
         let graph = Graph()
         Subgraph(graph: graph).apply {
             let log = Log()
@@ -112,7 +211,7 @@ struct ReadRecorderTests {
             let child = makeChild(of: proxy, log: log)
             #expect(child.value == 1)
 
-            // Evaluating the size for the child marks the owner, which already ran, stale again.
+            // The owner runs before the child evaluates the size through it, so it never saw the old one.
             source.value = 5
             #expect(child.value == 5)
             #expect(child.value == 5)
@@ -120,9 +219,158 @@ struct ReadRecorderTests {
 
             _ = proxy.value
             #expect(child.value == 5)
-            _ = proxy.value
-            #expect(child.value == 5)
-            #expect([log.owner, log.child, log.size] == [3, 3, 2])
+            #expect([log.owner, log.child, log.size] == [2, 2, 2])
+
+            source.value = 7
+            #expect(child.value == 7)
+            #expect([log.owner, log.child, log.size] == [3, 3, 3])
+        }
+        withExtendedLifetime(graph) {}
+    }
+
+    @Test
+    func aChainOfLazyReadsEvaluatesEachRuleOnce() {
+        let graph = Graph()
+        Subgraph(graph: graph).apply {
+            let log = Log()
+            let source = Attribute(value: 1)
+            var layouts: [Attribute<Layout>] = []
+            for _ in 0 ..< 6 {
+                layouts.insert(Attribute(LayoutRule(child: layouts.first, source: source, log: log)), at: 0)
+            }
+            var sizes: [Attribute<Int>] = []
+            for layout in layouts {
+                let above = sizes.last
+                sizes.append(Attribute(BodyRule {
+                    log.size += 1
+                    _ = above?.value
+                    return size(of: layout.value)
+                }))
+            }
+            let display = Attribute(BodyRule {
+                log.child += 1
+                return sizes.reduce(0) { $0 + $1.value }
+            })
+            func readAll() {
+                _ = display.value
+                for index in 0 ..< 6 {
+                    _ = layouts[index].value
+                    _ = sizes[index].value
+                }
+            }
+            readAll()
+            #expect([log.owner, log.size, log.child] == [6, 6, 1])
+
+            // Never marked before: its parents still learn when it went stale.
+            layouts[5].invalidateValue()
+            #expect(display.value == 6)
+            readAll()
+            #expect([log.owner, log.size, log.child] == [12, 12, 2])
+
+            source.value = 2
+            #expect(display.value == 12)
+            readAll()
+            #expect([log.owner, log.size, log.child] == [18, 18, 3])
+        }
+        withExtendedLifetime(graph) {}
+    }
+
+    @Test
+    func anOldValueReadWhileTheInputRunsIsNotKept() {
+        let graph = Graph()
+        Subgraph(graph: graph).apply {
+            let readers = Readers()
+            let source = Attribute(value: 1)
+            let input = Attribute(CycleRule(source: source, readers: readers))
+            let offset: Attribute<Int> = input[offset: { .of(&$0.second) }]
+            let through = IndirectAttribute(source: input)
+            readers.attributes = [
+                Attribute(BodyRule { input.value.second }),
+                Attribute(BodyRule { offset.value }),
+                Attribute(BodyRule { through.wrappedValue.second }),
+            ]
+            #expect(readers.attributes.map(\.value) == [1, 1, 1])
+
+            // A read for a rule that is not running hands the old value out too.
+            let log = Log()
+            let lender = Attribute(BodyRule {
+                log.owner += 1
+                return source.value
+            })
+            readers.lender = lender
+            #expect(lender.value == 2)
+
+            source.value = 3
+            #expect(input.value.second == 3)
+            #expect(readers.attributes.map(\.value) == [3, 3, 3])
+            #expect(lender.value == 3)
+            #expect(log.owner == 3)
+        }
+        withExtendedLifetime(graph) {}
+    }
+
+    @Test
+    func anInputAskedAboutWhileItRunsIsNotKept() {
+        let graph = Graph()
+        Subgraph(graph: graph).apply {
+            let log = Log()
+            let readers = Readers()
+            let source = Attribute(value: 1)
+            let input = Attribute(CycleRule(source: source, readers: readers))
+            readers.attributes = [Attribute(AskingRule(input: input, log: log))]
+            #expect(readers.attributes[0].value == 1)
+
+            source.value = 2
+            #expect(input.value.second == 2)
+            #expect(readers.attributes[0].value == 2)
+            #expect(log.changed == [false, true])
+        }
+        withExtendedLifetime(graph) {}
+    }
+
+    @Test(arguments: [false, true])
+    func anAssignedOrExplicitInputMarksARuleThatDidNotReadIt(explicit: Bool) {
+        let graph = Graph()
+        Subgraph(graph: graph).apply {
+            let log = Log()
+            let switches = Switches()
+            let source = Attribute(value: 1)
+            let input = Attribute(BodyRule { source.value })
+            let rule = Attribute(SwitchedRule(trigger: source, input: input, switches: switches, log: log))
+            if explicit { rule.addInput(input, token: 0) }
+            #expect(rule.value == 1)
+
+            switches.reads = false
+            source.value = 2
+            #expect(rule.value == 2)
+            // An explicit input is a signal, stored by the rule itself; an assignment comes from elsewhere.
+            if explicit { _ = input.value } else { input.value = 100 }
+            #expect(rule.value == 3)
+        }
+        withExtendedLifetime(graph) {}
+    }
+
+    @Test
+    func aChangeThatMissedARunningRuleStillReachesIt() {
+        let graph = Graph()
+        Subgraph(graph: graph).apply {
+            let source = Attribute(value: 1)
+            let input = Attribute(BodyRule { source.value })
+            let owner = Attribute(OnceRule(source: input))
+            let reader = Attribute(BodyRule {
+                _ = owner.value
+                let read = AnyRuleContext(attribute: owner.identifier)[input]
+                if read == 1 {
+                    source.value = 2
+                }
+                return read
+            })
+            #expect(reader.value == 1)
+
+            // The owner runs again and stores nothing, so only the input can mark it for the reader.
+            _ = owner.value
+            #expect(input.value == 2)
+            #expect(reader.value == 2)
         }
         withExtendedLifetime(graph) {}
     }
