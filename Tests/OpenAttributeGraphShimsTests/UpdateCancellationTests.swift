@@ -308,4 +308,32 @@ struct UpdateCancellationTests {
         }
         #expect(__OAGGraphGetDeadline(shared) == .max)
     }
+
+    @Test
+    func mainThreadHandlerLeavesTheRunningRuleAsItWas() {
+        let graph = Graph()
+        let subgraph = Subgraph(graph: graph)
+        withExtendedLifetime((graph, subgraph)) {
+            subgraph.apply {
+                @Attribute var input = 1
+                let rule = Attribute(RelayingRule(source: $input, log: Log()))
+                let other = RuleContext<Int>(attribute: Attribute(value: 0))
+                #expect(rule.value == 11)
+
+                input = 2
+                var cancelled = false
+                graph.withDeadline(0) {
+                    graph.withMainThreadHandler({ work in
+                        other.update {
+                            work()
+                            cancelled = __OAGGraphCancelUpdateIfNeeded()
+                        }
+                    }, do: {
+                        _ = rule.value
+                    })
+                }
+                #expect(cancelled)
+            }
+        }
+    }
 }

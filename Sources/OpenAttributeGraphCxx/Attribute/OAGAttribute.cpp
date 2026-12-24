@@ -51,12 +51,12 @@ OAGAttribute OAGGraphGetCurrentAttribute(void) {
 
 // Used by the Swift side of this library (Graph.swift) when a rule runs through a main thread handler, possibly on
 // another thread: makes `attribute` the attribute being updated on the calling thread and returns the previous one,
-// and swaps `subgraph` with the current subgraph recorded for it.
-extern "C" OAGAttribute OAGGraphExchangeUpdatingAttribute(OAGAttribute attribute, const void **subgraph) {
+// and swaps `subgraph` with the current subgraph recorded for it and `rule` with the running rule.
+extern "C" OAGAttribute OAGGraphExchangeUpdatingAttribute(OAGAttribute attribute, const void **subgraph,
+                                                          OAGAttribute *rule) {
     std::swap(updatingSubgraph, *subgraph);
-    const OAGAttribute previous = updatingAttribute;
-    updatingAttribute = runningRule = attribute;
-    return previous;
+    std::swap(runningRule, *rule);
+    return std::exchange(updatingAttribute, attribute);
 }
 
 // Used by Subgraph.apply (Subgraph.swift) with null, so that the applied subgraph owns what the body creates even if
