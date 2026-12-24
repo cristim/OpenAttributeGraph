@@ -393,6 +393,10 @@ CFDataRef _Nullable OAG::DebugServer::receive(Connection *, OAGDebugServerMessag
             if ([command isEqual:@"graph/description"]) {
                 NSMutableDictionary *mutableDic = [NSMutableDictionary dictionaryWithDictionary:dic];
                 mutableDic[(__bridge NSString *)OAGDescriptionFormat] = (__bridge NSString *)OAGDescriptionFormatDictionary;
+                // No graph is named, so all are meant unless the command says otherwise.
+                if (mutableDic[(__bridge NSString *)OAGDescriptionAllGraphs] == nil) {
+                    mutableDic[(__bridge NSString *)OAGDescriptionAllGraphs] = @YES;
+                }
                 CFTypeRef description = OAG::Graph::description(nullptr, mutableDic);
                 if (description) {
                     NSData *descriptionData = [NSJSONSerialization dataWithJSONObject:(__bridge id)description options:0 error:NULL];

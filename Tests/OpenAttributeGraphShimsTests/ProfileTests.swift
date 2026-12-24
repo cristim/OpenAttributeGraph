@@ -73,6 +73,29 @@ struct ProfileTests {
     }
 
     @Test
+    func anEndAfterStoppingClosesTheEvent() throws {
+        let graph = Graph()
+        let subgraph = Subgraph(graph: graph)
+        var identifier: AnyAttribute?
+        withExtendedLifetime((graph, subgraph)) {
+            subgraph.apply { identifier = Attribute(value: 1).identifier }
+        }
+        let attribute = try #require(identifier)
+        try withExtendedLifetime((graph, subgraph)) {
+            graph.startProfiling()
+            __OAGGraphBeginProfileEvent(attribute, "gap")
+            graph.stopProfiling()
+            __OAGGraphEndProfileEvent(attribute, "gap")
+            __OAGGraphBeginProfileEvent(attribute, "gap")
+            graph.startProfiling()
+            __OAGGraphEndProfileEvent(attribute, "gap")
+            graph.stopProfiling()
+            let gap = try total(graph, "events", "gap")
+            #expect(gap == nil)
+        }
+    }
+
+    @Test
     func marksCountTheTimeSinceThePreviousOne() throws {
         let graph = Graph()
         Graph.resetProfile()

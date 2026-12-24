@@ -141,7 +141,8 @@ void OAGGraphBeginProfileEvent(OAGAttribute attribute, const char *name) {
 }
 
 void OAGGraphEndProfileEvent(OAGAttribute attribute, const char *name) {
-    if (!profiling && !OAG::trace::active()) return;
+    // Also when off: an event begun before has to be closed, or a later end would take it.
+    if (!profiling && openEvents.empty() && !OAG::trace::active()) return;
     const Clock::time_point end = Clock::now();
     if (const OAG::Graph *graph = graph_of(attribute)) {
         OAG::trace::emit(graph, &OAGTrace::end_event, attribute, name);
