@@ -47,25 +47,27 @@ OAG_REFINED_FOR_SWIFT
 void OAGGraphArchiveJSON2(char const * _Nullable name, bool exclude_values) OAG_SWIFT_NAME(OAGGraphRef.archiveJSON(name:excludeValues:));
 
 // The descriptions below are allocated with malloc; the caller frees them.
+// Apple exports none of these, so they stay inside the library.
+#define OAG_HIDDEN __attribute__((__visibility__("hidden")))
 
 // The attributes of `graph` as a DOT digraph. Zero cuts values after the default number of bytes.
-OAG_EXPORT
+OAG_HIDDEN
 OAG_REFINED_FOR_SWIFT
 char *OAGGraphCopyDotDescription(OAGGraphRef graph, bool include_values, size_t truncation_limit);
 
 // The same for `graph`, or all graphs for null, as JSON.
-OAG_EXPORT
+OAG_HIDDEN
 OAG_REFINED_FOR_SWIFT
 char *OAGGraphCopyJSONDescription(OAGGraphRef _Nullable graph, bool include_values, size_t truncation_limit);
 
 // The rules being evaluated on this thread, a line each, the innermost first and at most `max_frames` of them.
-OAG_EXPORT
+OAG_HIDDEN
 OAG_REFINED_FOR_SWIFT
 char *OAGGraphCopyStackDescription(long max_frames);
 
 // The rule being evaluated on this thread, `index` rules out from the innermost, and its inputs, as JSON. Null beyond the
 // outermost one.
-OAG_EXPORT
+OAG_HIDDEN
 OAG_REFINED_FOR_SWIFT
 char *_Nullable OAGGraphCopyFrameDescription(size_t index);
 
