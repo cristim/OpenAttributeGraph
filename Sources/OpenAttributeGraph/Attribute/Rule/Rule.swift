@@ -101,10 +101,11 @@ extension Rule where Self: Hashable {
         options: OAGCachedValueOptions = [],
         owner: AnyAttribute?
     ) -> Value {
-        // A cached graph node is not available until cached attributes are
-        // implemented in the graph runtime. Evaluate the rule to supply the
-        // correct value to callers in the meantime.
-        value
+        withUnsafePointer(to: self) { bodyPointer in
+            Self._cachedValue(options: options, owner: owner, hashValue: hashValue, bodyPtr: bodyPointer) {
+                { Self._update($0, attribute: $1) }
+            }.pointee
+        }
     }
 
     public func cachedValueIfExists(
@@ -118,8 +119,7 @@ extension Rule where Self: Hashable {
                 bodyPointer,
                 Metadata(Value.self),
                 options,
-                owner ?? .nil,
-                false
+                owner ?? .nil
             )
             guard let value else { return nil }
             return value.assumingMemoryBound(to: Value.self).pointee
@@ -133,16 +133,37 @@ extension Rule where Self: Hashable {
         bodyPtr: UnsafeRawPointer,
         update: AttributeUpdateBlock
     ) -> UnsafePointer<Value> {
-        // TODO: pass closure here
-        __OAGGraphReadCachedAttribute(
+        OAGGraphReadCachedAttribute(
             hashValue,
             Metadata(Self.self),
             bodyPtr,
             Metadata(Value.self),
             options,
-            owner ?? .nil,
-            false
-        )
+            owner ?? .nil
+        ) {
+            // Only called when no attribute exists for an equal body yet.
+            guard let context = Subgraph.currentGraphContext ?? (owner ?? .current)?.graph.graphContext else {
+                fatalError("attempting to create a cached attribute with no subgraph: \(Value.self)")
+            }
+            return Graph.typeIndex(
+                ctx: context,
+                body: Self.self,
+                valueType: Metadata(Value.self),
+                flags: Self.flags,
+                update: update
+            )
+        }
         .assumingMemoryBound(to: Value.self)
     }
 }
+
+@_silgen_name("OAGGraphReadCachedAttribute")
+private func OAGGraphReadCachedAttribute(
+    _ hashValue: Int,
+    _ bodyType: Metadata,
+    _ bodyPointer: UnsafeRawPointer,
+    _ valueType: Metadata,
+    _ options: OAGCachedValueOptions,
+    _ owner: AnyAttribute,
+    _ makeIndex: () -> Int
+) -> UnsafeRawPointer
