@@ -56,17 +56,18 @@ struct InvalidationCostTests {
     @Test
     func aChangeCostsAsMuchPerRuleForManyRules() {
         inSubgraph {
-            func costPerRule(_ count: Int) -> Duration {
+            func costOfReaching(_ count: Int) -> Duration {
                 let source = Attribute(value: 0)
                 let rules = (0 ..< count).map { _ in Attribute(IncrementRule(source: source)) }
                 #expect(rules.allSatisfy { $0.value == 1 })
-                let result = cost(of: source, changes: 5) / count
+                // As many rules reached in every measurement, so that a pause weighs the same in each.
+                let result = cost(of: source, changes: 8000 / count)
                 #expect(rules.allSatisfy { $0.value == source.value + 1 })
                 return result
             }
-            let few = costPerRule(200)
-            let many = costPerRule(8000)
-            print("5 changes, per rule: \(few) for 200 rules, \(many) for 8000")
+            let few = costOfReaching(200)
+            let many = costOfReaching(8000)
+            print("8000 rules reached: \(few) with 200 per change, \(many) with 8000 per change")
             #expect(many < few * 8)
         }
     }
