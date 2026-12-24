@@ -12,10 +12,25 @@
 
 #include <swift/Runtime/Metadata.h>
 #include <swift/Runtime/HeapObject.h>
+#include <vector>
 using namespace swift;
+
+extern "C" OAG_SWIFT_CC(swift)
+const Metadata *swift_getTypeByMangledNameInContext(const char *name, size_t length, const void *context,
+                                                    const void *const *generic_args);
 
 namespace OAG {
 namespace swift {
+class metadata;
+
+/// A stored property, a tuple element or the payload of an enum case.
+struct field {
+    const metadata *type; // nullptr: an enum payload whose type cannot be resolved or read
+    size_t offset;
+    bool indirect; // the enum payload is in a box
+    bool strong;   // false for weak, unowned and unmanaged storage
+};
+
 class metadata: public Metadata {
 public:
     OAG_INLINE OAG_CONSTEXPR
@@ -70,6 +85,13 @@ public:
                 return nullptr;
         }
     }
+
+    /// False if values of this type cannot be copied, or if that cannot be told.
+    bool is_copyable() const;
+
+    /// Fills `fields` for a struct or a tuple, or with the payload cases of an enum, in tag order.
+    /// Returns false for other kinds and for a layout that cannot be read.
+    bool read_fields(std::vector<field> &fields) const;
 
     void append_description(CFMutableStringRef description) const OAG_NOEXCEPT;
 }; /* OAG::swift::metadata */
