@@ -91,4 +91,24 @@ struct GraphUpdateTests {
             #expect(rule.valueState.contains(.dirty))
         }
     }
+
+    @Test
+    func invalidatingAllValuesRunsTheRulesOfThatGraphAgain() {
+        let other = Graph()
+        let otherLog = Log()
+        let kept = Subgraph(graph: other).apply { Attribute(PairRule(log: otherLog)) }
+        _ = kept.value
+        withGraph { graph in
+            let log = Log()
+            let source = Attribute(value: 7)
+            let rule = Attribute(PairRule(log: log))
+            _ = rule.value
+            graph.invalidateAllValues()
+            #expect(!rule.hasValue)
+            #expect(source.value == 7)
+            #expect(rule.value.second == 2)
+            #expect(kept.hasValue)
+        }
+        withExtendedLifetime(other) {}
+    }
 }

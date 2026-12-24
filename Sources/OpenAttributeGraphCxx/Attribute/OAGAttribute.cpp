@@ -142,6 +142,8 @@ struct StoredAttribute {
     OAGSubgraphRef ownerSubgraph = nullptr;
     // _destroySelf of the body was called.
     bool selfDestroyed = false;
+    // The graph behind `graph`, which unlike it is never freed.
+    OAG::Graph *data = nullptr;
 };
 
 pthread_mutex_t attributeLock = PTHREAD_MUTEX_INITIALIZER;
@@ -811,6 +813,7 @@ OAGAttribute OAGGraphCreateAttribute(long index, const void *body, const void * 
                                       bodyStorage, bodyType, false, isRule && bodyStorage != nullptr,
                                       OAGAttributeNil, OAGAttributeNil, 0,
                                       value != nullptr ? 1u : 0u, nullptr, subgraph, graph, nullptr};
+    entry->data = graph != nullptr ? &graph->context.get_graph() : nullptr;
     entry->external = isRule && (OAGSwiftRuleFlags(index) & OAGAttributeTypeFlagsExternal) != 0;
     // Its value comes from outside: only a read without a value, or an invalidation, runs its body.
     if (entry->external) {
@@ -1065,6 +1068,20 @@ void OAGGraphInvalidateValue(OAGAttribute attribute) {
     pthread_mutex_unlock(&attributeLock);
     taken.destroy();
     notify_invalidation(graph, invalidated);
+}
+
+// GUESS: every rule of the graph gives up its value, as with OAGGraphInvalidateValue, but the host, which asked for
+// it, is not called back. Values set from outside stay: nothing could produce them again.
+const void OAG::Graph::value_mark_all() const OAG_NOEXCEPT {
+    const OAG::AttributeUse use;
+    std::vector<TakenValue> taken;
+    pthread_mutex_lock(&attributeLock);
+    for (auto *entry = attributes; entry != nullptr; entry = entry->next) {
+        if (entry->data != this || entry->subgraphInvalid || entry->updating) continue;
+        if (entry->ruleIndex != 0 && !entry->external) taken.push_back(invalidate_value_locked(entry));
+    }
+    pthread_mutex_unlock(&attributeLock);
+    for (auto &value : taken) value.destroy();
 }
 
 void OAGGraphVerifyType(OAGAttribute attribute, OAGTypeID type) {

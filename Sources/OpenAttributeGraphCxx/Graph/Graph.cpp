@@ -26,10 +26,6 @@ OAG::Graph::Graph() OAG_NOEXCEPT {
     // TODO
 }
 
-const void OAG::Graph::value_mark_all() const OAG_NOEXCEPT {
-    // TODO
-}
-
 void OAG::Graph::all_start_profiling(uint32_t) OAG_NOEXCEPT {
     // TODO
 }
