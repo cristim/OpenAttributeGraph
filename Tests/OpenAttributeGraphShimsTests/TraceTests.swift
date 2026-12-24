@@ -29,6 +29,46 @@ func recordingTrace() -> OAGTrace {
     return trace
 }
 
+private struct TracedDoubleRule: Rule {
+    @Attribute var input: Int
+
+    var value: Int { input * 2 }
+}
+
+private struct TracingRule: StatefulRule {
+    typealias Value = Int
+
+    let graph: Graph
+    let hidden: Attribute<Int>
+
+    mutating func updateValue() {
+        graph.addTraceEvent("hidden", value: hidden)
+        value = 1
+    }
+}
+
+/// Events of the graph, its attributes and its subgraphs.
+private func graphTrace() -> OAGTrace {
+    var trace = recordingTrace()
+    trace.begin_update_stack = { context, _ in TraceLog.of(context).events.append("stack") }
+    trace.begin_update_graph = { context, _ in TraceLog.of(context).events.append("graph") }
+    trace.begin_update_attribute = { context, id in TraceLog.of(context).events.append("update \(id.rawValue)") }
+    trace.end_update_attribute = { context, id, changed in
+        TraceLog.of(context).events.append("updated \(id.rawValue) \(changed)")
+    }
+    trace.added_attribute = { context, id in TraceLog.of(context).events.append("added \(id.rawValue)") }
+    trace.add_edge = { context, id, input, _ in
+        TraceLog.of(context).events.append("edge \(input.rawValue) \(id.rawValue)")
+    }
+    trace.set_value = { context, id in TraceLog.of(context).events.append("value \(id.rawValue)") }
+    trace.set_dirty = { context, id, dirty in TraceLog.of(context).events.append("dirty \(id.rawValue) \(dirty)") }
+    trace.created_subgraph = { context, _ in TraceLog.of(context).events.append("subgraph") }
+    trace.add_child_subgraph = { context, _, _ in TraceLog.of(context).events.append("child") }
+    trace.remove_child_subgraph = { context, _, _ in TraceLog.of(context).events.append("unchild") }
+    trace.invalidate_subgraph = { context, _ in TraceLog.of(context).events.append("invalidated") }
+    return trace
+}
+
 @MainActor
 @Suite(.enabled(if: attributeGraphVendor == .oag), .serialized)
 struct TraceTests {
@@ -110,6 +150,78 @@ struct TraceTests {
             _ = graph.addTrace(&trace, context: Unmanaged.passUnretained(log).toOpaque())
             graph.invalidate()
             #expect(log.events == ["begin", "destroy", "end"])
+        }
+    }
+
+    @Test
+    func traceFollowsUpdatesAndChanges() {
+        let graph = Graph()
+        let subgraph = Subgraph(graph: graph)
+        let log = TraceLog()
+        var trace = graphTrace()
+        withExtendedLifetime((graph, subgraph, log)) {
+            subgraph.apply {
+                let id = graph.addTrace(&trace, context: Unmanaged.passUnretained(log).toOpaque())
+                let input = Attribute(value: 1)
+                let doubled = Attribute(TracedDoubleRule(input: input))
+                let source = input.identifier.rawValue
+                let rule = doubled.identifier.rawValue
+                #expect(log.events == ["begin", "added \(source)", "added \(rule)"])
+                log.events = []
+                #expect(doubled.value == 2)
+                for event in ["stack", "graph", "update \(rule)", "edge \(source) \(rule)", "value \(rule)",
+                              "updated \(rule) true"] {
+                    #expect(log.events.contains(event), "\(event)")
+                }
+                log.events = []
+                input.wrappedValue = 2
+                #expect(log.events == ["dirty \(rule) true", "value \(source)"])
+                graph.removeTrace(traceID: id)
+            }
+        }
+    }
+
+    @Test
+    func traceFollowsSubgraphs() {
+        let graph = Graph()
+        let parent = Subgraph(graph: graph)
+        let log = TraceLog()
+        var trace = graphTrace()
+        withExtendedLifetime((graph, parent, log)) {
+            let id = graph.addTrace(&trace, context: Unmanaged.passUnretained(log).toOpaque())
+            let child = Subgraph(graph: graph)
+            withExtendedLifetime(child) {
+                parent.addChild(child)
+                parent.removeChild(child)
+                parent.addChild(child)
+                child.invalidate()
+            }
+            graph.removeTrace(traceID: id)
+            #expect(log.events == ["begin", "subgraph", "child", "unchild", "child", "invalidated", "end"])
+        }
+    }
+
+    @Test
+    func whatATraceCallbackReadsIsNoInput() {
+        let graph = Graph()
+        let subgraph = Subgraph(graph: graph)
+        let log = TraceLog()
+        var trace = recordingTrace()
+        trace.custom_event = { context, _, _, value, _ in
+            let read = value.load(as: Attribute<Int>.self).value
+            TraceLog.of(context).events.append("read \(read)")
+        }
+        withExtendedLifetime((graph, subgraph, log)) {
+            subgraph.apply {
+                let hidden = Attribute(value: 1)
+                let id = graph.addTrace(&trace, context: Unmanaged.passUnretained(log).toOpaque())
+                let rule = Attribute(TracingRule(graph: graph, hidden: hidden))
+                #expect(rule.value == 1)
+                hidden.wrappedValue = 2
+                #expect(rule.value == 1)
+                graph.removeTrace(traceID: id)
+                #expect(log.events == ["begin", "read 1", "end"])
+            }
         }
     }
 }

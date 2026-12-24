@@ -5,6 +5,7 @@
 #include <OpenAttributeGraphCxx/Graph/Graph.hpp>
 #include <OpenAttributeGraphCxx/Graph/Subgraph.hpp>
 #include <OpenAttributeGraph/OAGGraphDescription.h>
+#include "Trace.hpp"
 #include <dispatch/dispatch.h>
 #include <pthread.h>
 #if OAG_TARGET_OS_DARWIN
@@ -64,15 +65,20 @@ void *frame_of(void *value) {
 OAG::Graph::UpdateScope::UpdateScope(Graph *graph, OAGGraphRef ref) OAG_NOEXCEPT :
 _graph(graph),
 _context(ref != nullptr ? &ref->context : nullptr),
-_previous(nullptr) {
+_previous(nullptr),
+_outermost(false) {
     if (_graph == nullptr) return;
-    if (!graph->thread_is_updating()) ++graph->transactions;
+    _outermost = !graph->thread_is_updating();
+    if (_outermost) ++graph->transactions;
     _previous = pthread_getspecific(current_key());
     pthread_setspecific(current_key(), this);
+    if (_outermost) OAG::trace::emit_graph(_graph, &OAGTrace::begin_update_graph);
 }
 
 OAG::Graph::UpdateScope::~UpdateScope() OAG_NOEXCEPT {
-    if (_graph != nullptr) pthread_setspecific(current_key(), _previous);
+    if (_graph == nullptr) return;
+    if (_outermost) OAG::trace::emit_graph(_graph, &OAGTrace::end_update_graph);
+    pthread_setspecific(current_key(), _previous);
 }
 
 bool OAG::Graph::updates_are_hidden() OAG_NOEXCEPT {

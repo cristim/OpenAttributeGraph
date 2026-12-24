@@ -35,6 +35,11 @@ OAGGraphRef OAGGraphCreateShared(OAGGraphRef storage) {
         //  [graph+0x10c] += 1
     }
     new (&instance->context) OAG::Graph::Context(*graph);
+    if (storage != nullptr && OAG::trace::active()) {
+        OAG::trace::deliver(graph, [instance](const OAG::trace::Registration &entry) {
+            if (entry.trace.created_graph != nullptr) entry.trace.created_graph(entry.context, instance);
+        });
+    }
     
     //  [graph+0x10c] -= 1
 //    if ([graph+0x10c] == 0) {
@@ -228,6 +233,7 @@ const void * _Nullable OAGGraphClearUpdate(void) {
 // The graph may have been invalidated since withDeadline set the deadline it now restores.
 void OAGGraphSetDeadline(OAGGraphRef graph, uint64_t deadline) {
     graph->context.get_graph().deadline = deadline;
+    if (!graph->context.isInvalid()) OAG::trace::emit(&graph->context.get_graph(), &OAGTrace::set_deadline);
 }
 
 uint64_t OAGGraphGetDeadline(OAGGraphRef graph) {
@@ -253,6 +259,7 @@ void OAGGraphSetNeedsUpdate(OAGGraphRef graph) {
         OAG::precondition_failure("invalidated graph");
     }
     graph->context.set_needs_update();
+    OAG::trace::emit_graph(&graph->context.get_graph(), &OAGTrace::needs_update);
 }
 
 // GUESS: a subgraph invalidated while deferring is detached at once, and its attributes are destroyed at the end.

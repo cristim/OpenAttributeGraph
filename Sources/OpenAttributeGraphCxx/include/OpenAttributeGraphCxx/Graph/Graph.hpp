@@ -114,6 +114,8 @@ public:
         const Graph * _Nullable _graph;
         const Context * _Nullable _context;
         void * _Nullable _previous;
+        // The thread was not updating the graph yet.
+        bool _outermost;
     };
 
     const OAGUniqueID id = OAGMakeUniqueID();

@@ -11,6 +11,7 @@
 #include <OpenAttributeGraphCxx/Misc/env.hpp>
 #include "../Attribute/AttributeUse.hpp"
 #include "OAGTree.hpp"
+#include "Trace.hpp"
 #include <pthread.h>
 #include <dispatch/dispatch.h>
 #include <algorithm>
@@ -125,16 +126,17 @@ bool can_adopt_locked(OAGSubgraphRef parent, OAGSubgraphRef child) {
     return std::find(tree.begin(), tree.end(), parent) == tree.end();
 }
 
-// Called with linksLock held.
-void add_child_locked(OAGSubgraphRef parent, OAGSubgraphRef child, uint8_t tag) {
-    if (!can_adopt_locked(parent, child)) return;
+// Called with linksLock held. Returns the graph of the parent if the child was added.
+const OAG::Graph *add_child_locked(OAGSubgraphRef parent, OAGSubgraphRef child, uint8_t tag) {
+    if (!can_adopt_locked(parent, child)) return nullptr;
     auto parentIt = links.find(parent);
     auto childIt = links.find(child);
     auto &children = parentIt->second.children;
-    if (std::find(children.begin(), children.end(), child) != children.end()) return;
+    if (std::find(children.begin(), children.end(), child) != children.end()) return nullptr;
     children.push_back(child);
     parentIt->second.childTags.push_back(tag);
     childIt->second.parents.push_back(parent);
+    return parentIt->second.graph;
 }
 
 // Marks the subgraph and the subgraphs below it invalid and detaches them. Safe to call for a subgraph that is gone.
@@ -142,6 +144,7 @@ void invalidate_subtree(OAGSubgraphRef root) {
     // Attributes are destroyed once the whole subtree is marked.
     const OAG::AttributeUse use;
     std::vector<OAGSubgraphRef> doomed;
+    std::vector<const OAG::Graph *> doomedGraphs;
     std::vector<OAGObserverID> due;
     pthread_mutex_lock(&linksLock);
     std::vector<OAGSubgraphRef> pending{root};
@@ -153,6 +156,7 @@ void invalidate_subtree(OAGSubgraphRef root) {
         it->second.invalid = true;
         if (it->second.graph != nullptr) --it->second.graph->subgraphs;
         doomed.push_back(subgraph);
+        doomedGraphs.push_back(it->second.graph);
         for (OAGSubgraphRef child : it->second.children) pending.push_back(child);
     }
     for (OAGSubgraphRef subgraph : doomed) {
@@ -164,6 +168,9 @@ void invalidate_subtree(OAGSubgraphRef root) {
         due.insert(due.end(), ids.begin(), ids.end());
     }
     pthread_mutex_unlock(&linksLock);
+    for (size_t index = 0; index < doomed.size(); ++index) {
+        OAG::trace::emit(doomedGraphs[index], &OAGTrace::invalidate_subgraph, doomed[index]);
+    }
     OAGTreeForgetSubgraphs(doomed);
     for (OAGSubgraphRef subgraph : doomed) {
         OAGAttributesInvalidateSubgraph(subgraph);
@@ -259,6 +266,7 @@ OAGSubgraphRef OAGSubgraphCreate2(OAGGraphRef cf_graph, OAGAttribute attribute) 
     ++context.get_graph().subgraphs;
     ++context.get_graph().createdSubgraphs;
     pthread_mutex_unlock(&linksLock);
+    OAG::trace::emit(&context.get_graph(), &OAGTrace::created_subgraph, cf_subgrah);
     return cf_subgrah;
 }
 
@@ -329,14 +337,20 @@ void OAGSubgraphAddChild2(OAGSubgraphRef parent, OAGSubgraphRef child, uint8_t t
         return;
     }
     pthread_mutex_lock(&linksLock);
-    add_child_locked(parent, child, tag);
+    const OAG::Graph *graph = add_child_locked(parent, child, tag);
     pthread_mutex_unlock(&linksLock);
+    if (graph != nullptr) OAG::trace::emit(graph, &OAGTrace::add_child_subgraph, parent, child);
 }
 
 void OAGSubgraphRemoveChild(OAGSubgraphRef parent, OAGSubgraphRef child) {
     pthread_mutex_lock(&linksLock);
+    auto it = links.find(child);
+    const bool linked = it != links.end() &&
+        std::find(it->second.parents.begin(), it->second.parents.end(), parent) != it->second.parents.end();
+    const OAG::Graph *graph = linked ? it->second.graph : nullptr;
     unlink_parent_locked(parent, child);
     pthread_mutex_unlock(&linksLock);
+    if (linked) OAG::trace::emit(graph, &OAGTrace::remove_child_subgraph, parent, child);
 }
 
 // GUESS: the signature. The subgraph leaves all its parents for `parent`, keeping the tag it had in the first of them.
@@ -346,18 +360,26 @@ void OAGSubgraphMove(OAGSubgraphRef cf_subgraph, OAGSubgraphRef parent) {
     auto it = links.find(cf_subgraph);
     const bool allowed = parent != nullptr ? can_adopt_locked(parent, cf_subgraph)
                                            : it != links.end() && !it->second.invalid;
+    std::vector<OAGSubgraphRef> parents;
+    const OAG::Graph *graph = nullptr;
+    const OAG::Graph *adopted = nullptr;
     if (allowed) {
         uint8_t tag = 0;
-        const auto parents = it->second.parents;
+        parents = it->second.parents;
+        graph = it->second.graph;
         if (!parents.empty()) {
             const auto &first = links[parents.front()];
             const auto position = std::find(first.children.begin(), first.children.end(), cf_subgraph);
             if (position != first.children.end()) tag = first.childTags[position - first.children.begin()];
         }
         for (OAGSubgraphRef old : parents) unlink_parent_locked(old, cf_subgraph);
-        if (parent != nullptr) add_child_locked(parent, cf_subgraph, tag);
+        if (parent != nullptr) adopted = add_child_locked(parent, cf_subgraph, tag);
     }
     pthread_mutex_unlock(&linksLock);
+    for (OAGSubgraphRef old : parents) {
+        OAG::trace::emit(graph, &OAGTrace::remove_child_subgraph, old, cf_subgraph);
+    }
+    if (adopted != nullptr) OAG::trace::emit(adopted, &OAGTrace::add_child_subgraph, parent, cf_subgraph);
 }
 
 uint32_t OAGSubgraphGetIndex(OAGSubgraphRef cf_subgraph) {
@@ -456,21 +478,25 @@ void OAGSubgraphUpdate(OAGSubgraphRef cf_subgraph, OAGAttributeFlags flags) {
     // All its evaluations belong to one transaction.
     const OAG::Graph::UpdateScope scope(graph, OAGSubgraphGetGraph(cf_subgraph));
     const uint64_t cancellations = graph != nullptr ? graph->cancellations.load() : 0;
-    for (int pass = 0; pass < 64; ++pass) {
+    OAG::trace::emit(graph, &OAGTrace::begin_update_subgraph, cf_subgraph, static_cast<uint32_t>(flags));
+    bool cancelled = false;
+    for (int pass = 0; pass < 64 && !cancelled; ++pass) {
         pthread_mutex_lock(&linksLock);
         const auto tree = subtree_locked(cf_subgraph);
         pthread_mutex_unlock(&linksLock);
         const auto dirty = OAGAttributesOfSubgraphs(tree, flags, true);
         if (dirty.empty()) {
-            return;
+            break;
         }
         for (OAGAttribute attribute : dirty) {
             // GUESS: an update inside a rule is no read of that rule.
             OAGGraphUpdateValue(attribute);
             // A cancelled rule stays dirty: trying it again is for a later update.
-            if (graph != nullptr && graph->cancellations != cancellations) return;
+            cancelled = graph != nullptr && graph->cancellations != cancellations;
+            if (cancelled) break;
         }
     }
+    OAG::trace::emit(graph, &OAGTrace::end_update_subgraph, cf_subgraph);
 }
 
 bool OAGSubgraphIsDirty(OAGSubgraphRef cf_subgraph, OAGAttributeFlags flags) {
