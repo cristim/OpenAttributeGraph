@@ -547,6 +547,7 @@ void adopt_locked(StoredAttribute *entry, OAGSubgraphRef current) {
 // attribute may have nothing to produce one, so it keeps its value and counts as changed.
 TakenValue invalidate_value_locked(StoredAttribute *entry) {
     TakenValue taken;
+    const bool wasStale = is_stale_locked(entry);
     if (!entry->needsEvaluation) entry->staleSince = updateCount;
     if (entry->ruleIndex != 0 && !entry->external) {
         taken = take_value_locked(entry);
@@ -554,6 +555,10 @@ TakenValue invalidate_value_locked(StoredAttribute *entry) {
     } else {
         count_change_locked(entry);
         entry->needsEvaluation = entry->external;
+    }
+    // Before the observers, which are dirty because of it.
+    if (!wasStale && is_stale_locked(entry) && OAG::trace::active()) {
+        pendingEvents.push_back({entry->data, entry->id, OAGAttributeNil});
     }
     invalidateObservers(entry);
     return taken;
@@ -1215,6 +1220,7 @@ OAGValue get_value(OAGAttribute attribute, OAGAttribute readAs, OAGAttribute rec
         entry->updating = false;
         if (entry->cancelledUpdate == entry->update) {
             entry->needsEvaluation = true;
+            if (OAG::trace::active()) pendingEvents.push_back({entry->data, attribute, OAGAttributeNil});
             forget_reads_locked(entry);
             recall_readers_locked(entry);
             // It ran to its end and its readers have what it stored, so its next evaluation is a later one.
@@ -1440,12 +1446,17 @@ void OAGGraphInvalidateValue(OAGAttribute attribute) {
         unlock_attributes();
         return;
     }
-    TakenValue taken = invalidate_value_locked(entry);
     const OAGGraphRef graph = entry->graph;
     const OAGAttribute invalidated = entry->id;
     const OAG::Graph *data = entry->data;
+    if (OAG::trace::active()) {
+        // Before anything it causes. The use keeps the entry.
+        unlock_attributes();
+        OAG::trace::emit_graph(data, &OAGTrace::begin_invalidation, invalidated);
+        pthread_mutex_lock(&attributeLock);
+    }
+    TakenValue taken = invalidate_value_locked(entry);
     unlock_attributes();
-    OAG::trace::emit_graph(data, &OAGTrace::begin_invalidation, invalidated);
     taken.destroy();
     notify_invalidation(graph, invalidated);
     OAG::trace::emit_graph(data, &OAGTrace::end_invalidation, invalidated);

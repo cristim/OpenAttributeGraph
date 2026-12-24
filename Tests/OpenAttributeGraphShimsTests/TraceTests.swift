@@ -54,6 +54,18 @@ private struct TracingRule: StatefulRule {
     }
 }
 
+private struct CancellingRule: StatefulRule {
+    typealias Value = Int
+
+    @Attribute var input: Int
+
+    mutating func updateValue() {
+        let read = input
+        if hasValue { __OAGGraphCancelUpdate() }
+        value = read
+    }
+}
+
 /// Events of the graph, its attributes and its subgraphs.
 private func graphTrace() -> OAGTrace {
     var trace = recordingTrace()
@@ -242,6 +254,54 @@ struct TraceTests {
             }
             graph.removeTrace(traceID: id)
             #expect(log.events == ["begin", "subgraph", "child", "unchild", "child", "invalidated", "end"])
+        }
+    }
+
+    @Test
+    func invalidationComesBeforeWhatItDirties() {
+        let graph = Graph()
+        let subgraph = Subgraph(graph: graph)
+        let log = TraceLog()
+        var trace = graphTrace()
+        trace.begin_invalidation = { context, _, id in TraceLog.of(context).events.append("begin \(id.rawValue)") }
+        trace.end_invalidation = { context, _, id in TraceLog.of(context).events.append("done \(id.rawValue)") }
+        withExtendedLifetime((graph, subgraph, log)) {
+            subgraph.apply {
+                let input = Attribute(value: 1)
+                let doubled = Attribute(TracedDoubleRule(input: input))
+                let again = Attribute(TracedDoubleRule(input: doubled))
+                #expect(again.value == 4)
+                let rule = doubled.identifier.rawValue
+                let reader = again.identifier.rawValue
+                let id = graph.addTrace(&trace, context: Unmanaged.passUnretained(log).toOpaque())
+                log.events = []
+                doubled.invalidateValue()
+                #expect(log.events == ["begin \(rule)", "dirty \(rule) true", "dirty \(reader) true", "done \(rule)"])
+                graph.removeTrace(traceID: id)
+            }
+        }
+    }
+
+    @Test
+    func aCancelledRuleStaysDirty() {
+        let graph = Graph()
+        let subgraph = Subgraph(graph: graph)
+        let log = TraceLog()
+        var trace = graphTrace()
+        withExtendedLifetime((graph, subgraph, log)) {
+            subgraph.apply {
+                let input = Attribute(value: 1)
+                let cancelling = Attribute(CancellingRule(input: input))
+                #expect(cancelling.value == 1)
+                let rule = cancelling.identifier.rawValue
+                let id = graph.addTrace(&trace, context: Unmanaged.passUnretained(log).toOpaque())
+                input.wrappedValue = 2
+                log.events = []
+                _ = cancelling.value
+                #expect(log.events.filter { $0.hasPrefix("dirty \(rule) ") } ==
+                    ["dirty \(rule) false", "dirty \(rule) true"])
+                graph.removeTrace(traceID: id)
+            }
         }
     }
 
