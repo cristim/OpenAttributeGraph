@@ -6,6 +6,7 @@
 #include <OpenAttributeGraph/OAGSubgraph.h>
 #include "AttributeUse.hpp"
 #include <OpenAttributeGraphCxx/Attribute/AttributeID.hpp>
+#include <OpenAttributeGraphCxx/Data/ClosureFunction.hpp>
 #include <OpenAttributeGraphCxx/Graph/Graph.hpp>
 #include <OpenAttributeGraphCxx/Misc/assert.hpp>
 #include <OpenAttributeGraphCxx/Runtime/metadata.hpp>
@@ -13,6 +14,7 @@
 #include <cstdlib>
 #include <optional>
 #include <pthread.h>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -77,6 +79,8 @@ struct ObservedGeneration {
     uint64_t generation = 0;
     uint64_t update = 0;
     uint64_t previousGeneration = 0;
+    // Added with OAGGraphAddInput: an input whether or not the owner reads it.
+    bool explicitInput = false;
 
     // Called once the owner has seen `current` in `ownerUpdate`. Every read in one update gets the same answer:
     // changed since the owner's earlier updates.
@@ -511,9 +515,81 @@ void OAGGraphAddInput(OAGAttribute attribute1, OAGAttribute attribute2, OAGInput
     pthread_mutex_lock(&attributeLock);
     auto *input = findAttribute(attribute2);
     if (input != nullptr && findAttribute(attribute1) != nullptr) {
-        findOrAddObserver(input, attribute1, attribute2);
+        findOrAddObserver(input, attribute1, attribute2)->explicitInput = true;
     }
     pthread_mutex_unlock(&attributeLock);
+}
+
+namespace {
+// Called with attributeLock held. The attributes that a search from `start` visits, breadth first. Offset and indirect
+// attributes stand for their source. The inputs of a rule are those it read in its latest evaluation and those added
+// with OAGGraphAddInput.
+std::vector<StoredAttribute *> search_order_locked(OAGAttribute start, OAGSearchOptions options) {
+    std::vector<StoredAttribute *> entries;
+    std::unordered_map<OAGAttribute, StoredAttribute *> index;
+    for (auto *entry = attributes; entry != nullptr; entry = entry->next) {
+        entries.push_back(entry);
+        index.emplace(entry->id, entry);
+    }
+    // The list is newest first; visit neighbors in creation order.
+    std::reverse(entries.begin(), entries.end());
+    const auto resolve = [&index](OAGAttribute id) -> StoredAttribute * {
+        for (auto it = index.find(id); it != index.end(); it = index.find(it->second->parent)) {
+            if (it->second->subgraphInvalid) return nullptr;
+            if (it->second->parent == OAGAttributeNil) return it->second;
+        }
+        return nullptr;
+    };
+    std::vector<StoredAttribute *> order;
+    StoredAttribute *first = resolve(start);
+    if (first == nullptr) return order;
+    std::unordered_map<StoredAttribute *, std::vector<StoredAttribute *>> neighbors;
+    for (auto *entry : entries) {
+        StoredAttribute *input = entry->observers != nullptr ? resolve(entry->id) : nullptr;
+        if (input == nullptr) continue;
+        for (auto *observer = entry->observers; observer != nullptr; observer = observer->next) {
+            StoredAttribute *owner = resolve(observer->owner);
+            if (owner == nullptr || !(observer->explicitInput || owner->updating || observer->update == owner->update)) {
+                continue;
+            }
+            if (options & OAGSearchOptionsSearchInputs) neighbors[owner].push_back(input);
+            if (options & OAGSearchOptionsSearchOutputs) neighbors[input].push_back(owner);
+        }
+    }
+    std::unordered_set<StoredAttribute *> seen{first};
+    order.push_back(first);
+    for (size_t position = 0; position < order.size(); ++position) {
+        for (StoredAttribute *next : neighbors[order[position]]) {
+            // GUESS: an attribute created outside any subgraph belongs to no graph context and is always followed.
+            const bool otherGraph = next->graph != nullptr && first->graph != nullptr && next->graph != first->graph;
+            if (otherGraph && !(options & OAGSearchOptionsTraverseGraphContexts)) continue;
+            if (seen.insert(next).second) order.push_back(next);
+        }
+    }
+    return order;
+}
+}
+
+// The attributes and their order are fixed before the first call of the predicate, which may use the graph. Those it
+// destroys are skipped.
+bool OAGGraphSearch(OAGAttribute attribute,
+                    OAGSearchOptions options,
+                    const bool (*predicate)(const void * _Nullable context OAG_SWIFT_CONTEXT, OAGAttribute attribute) OAG_SWIFT_CC(swift),
+                    const void * _Nullable context) {
+    OAG::ClosureFunction<bool, OAGAttribute> body(predicate, context);
+    // Keeps the entries of destroyed attributes until the search is over.
+    const OAG::AttributeUse use;
+    pthread_mutex_lock(&attributeLock);
+    const auto order = search_order_locked(attribute, options);
+    pthread_mutex_unlock(&attributeLock);
+    for (StoredAttribute *entry : order) {
+        pthread_mutex_lock(&attributeLock);
+        const bool destroyed = entry->subgraphInvalid;
+        const OAGAttribute id = entry->id;
+        pthread_mutex_unlock(&attributeLock);
+        if (!destroyed && body(id)) return true;
+    }
+    return false;
 }
 
 const OAGAttributeInfo OAGGraphGetAttributeInfo(OAGAttribute attribute) {

@@ -11,6 +11,7 @@
 #include <OpenAttributeGraph/OAGCachedValueOptions.h>
 #include <OpenAttributeGraph/OAGGraph.h>
 #include <OpenAttributeGraph/OAGInputOptions.h>
+#include <OpenAttributeGraph/OAGSearchOptions.h>
 #include <OpenAttributeGraph/OAGTypeID.h>
 #include <OpenAttributeGraph/OAGValue.h>
 #include <OpenAttributeGraph/OAGValueOptions.h>
@@ -60,6 +61,14 @@ void OAGGraphSetFlags(OAGAttribute attribute, OAGAttributeFlags flags) OAG_SWIFT
 OAG_EXPORT
 OAG_REFINED_FOR_SWIFT
 void OAGGraphAddInput(OAGAttribute attribute1, OAGAttribute attribute2, OAGInputOptions options, long token);
+
+// Breadth first search from the attribute, itself included, until the predicate returns true.
+OAG_EXPORT
+OAG_REFINED_FOR_SWIFT
+bool OAGGraphSearch(OAGAttribute attribute,
+                    OAGSearchOptions options,
+                    const bool (*predicate)(const void * _Nullable context OAG_SWIFT_CONTEXT, OAGAttribute attribute) OAG_SWIFT_CC(swift),
+                    const void * _Nullable context);
 
 OAG_EXPORT
 OAG_REFINED_FOR_SWIFT

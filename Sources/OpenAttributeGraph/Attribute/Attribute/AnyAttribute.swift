@@ -61,9 +61,12 @@ extension AnyAttribute {
         }
     }
 
-    public func breadthFirstSearch(options _: SearchOptions = [], _: (AnyAttribute) -> Bool) -> Bool {
-        fatalError("TODO")
+    public func breadthFirstSearch(options: SearchOptions = [], _ body: (AnyAttribute) -> Bool) -> Bool {
+        AnyAttribute.search(self, options: options, body: body)
     }
+
+    @_silgen_name("OAGGraphSearch")
+    private static func search(_ attribute: AnyAttribute, options: SearchOptions, body: (AnyAttribute) -> Bool) -> Bool
 
     public var _bodyType: Any.Type {
         info.type.pointee.self_id.type
