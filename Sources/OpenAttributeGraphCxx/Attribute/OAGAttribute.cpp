@@ -746,6 +746,8 @@ std::vector<OAG::AttributeSnapshot> OAG::attribute_snapshots(const Graph *graph,
         }
     }
     unlock_attributes();
+    // Without values there may be no graph yet, and with that no update to hide.
+    if (values.empty()) return result;
     const void *update = OAGGraphClearUpdate();
     for (auto &[position, value] : values) {
         char *text = OAGSwiftCopyValueDescription(value.type, value.buffer);
