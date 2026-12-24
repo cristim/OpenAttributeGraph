@@ -757,6 +757,17 @@ std::vector<OAG::AttributeSnapshot> OAG::attribute_snapshots(const Graph *graph,
     return result;
 }
 
+std::vector<OAG::AttributeSnapshot> OAG::stack_snapshots() {
+    std::vector<AttributeSnapshot> result;
+    pthread_mutex_lock(&attributeLock);
+    for (const auto *entry = findAttribute(runningRule); entry != nullptr && entry->updating;
+         entry = findAttribute(entry->reader)) {
+        result.push_back(snapshot_locked(entry, entry->data));
+    }
+    unlock_attributes();
+    return result;
+}
+
 // The attributes that subgraph updates, applies and dirty checks work on (see OAGSubgraph.cpp).
 std::vector<OAGAttribute> OAGAttributesOfSubgraphs(const std::vector<OAGSubgraphRef> &subgraphs, OAGAttributeFlags flags,
                                                    bool onlyDirty) {

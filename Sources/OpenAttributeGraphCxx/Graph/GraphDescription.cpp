@@ -118,6 +118,18 @@ char *OAGGraphCopyJSONDescription(OAGGraphRef graph, bool include_values, size_t
     return OAG::copy_json_description(described_graph(graph), include_values, truncation_limit);
 }
 
+char *OAGGraphCopyStackDescription(long max_frames) {
+    const auto frames = OAG::stack_snapshots();
+    const size_t shown = std::min(frames.size(), static_cast<size_t>(std::max(max_frames, 0l)));
+    std::string out;
+    for (size_t index = 0; index < shown; ++index) {
+        out += "#" + std::to_string(index) + " " + number(frames[index].id) + " " + frames[index].bodyType + " -> " +
+            frames[index].valueType + "\n";
+    }
+    if (shown < frames.size()) out += "... " + std::to_string(frames.size() - shown) + " more\n";
+    return strdup(out.c_str());
+}
+
 CFTypeRef OAGGraphDescription(OAGGraphRef graph, CFDictionaryRef options) {
     #if OAG_OBJC_FOUNDATION
     if (graph == nullptr) {

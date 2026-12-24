@@ -394,7 +394,7 @@ extension Graph {
         let url = URL(fileURLWithPath: path)
         do {
             try data.write(to: url, options: [])
-            print("Wrote graph data to \"\(path)\".")
+            Swift.print("Wrote graph data to \"\(path)\".")
         } catch {}
         #endif
     }

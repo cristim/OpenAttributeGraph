@@ -12,6 +12,21 @@ private struct SumRule: Rule {
     var value: Int { input + 40 }
 }
 
+private struct StackRule: StatefulRule {
+    typealias Value = String
+
+    mutating func updateValue() {
+        value = Graph.stackDescription(maxFrames: 1)
+    }
+}
+
+private struct OuterRule: Rule {
+    @Attribute var inner: String
+    let maxFrames: Int
+
+    var value: String { inner + Graph.stackDescription(maxFrames: maxFrames) }
+}
+
 /// The text of a description of the C functions, which the caller owns.
 func takeDescription(_ text: UnsafeMutablePointer<CChar>) -> String {
     defer { free(text) }
@@ -21,6 +36,28 @@ func takeDescription(_ text: UnsafeMutablePointer<CChar>) -> String {
 @MainActor
 @Suite(.enabled(if: attributeGraphVendor == .oag))
 struct GraphDescriptionTests {
+    @Test
+    func graphvizNamesAttributesEdgesAndValues() {
+        let graph = Graph()
+        let subgraph = Subgraph(graph: graph)
+        withExtendedLifetime((graph, subgraph)) {
+            subgraph.apply {
+                let input = Attribute(value: 2)
+                let sum = Attribute(SumRule(input: input))
+                _ = sum.value
+                let source = input.identifier.rawValue
+                let rule = sum.identifier.rawValue
+                let text = graph.graphvizDescription(includeValues: true)
+                #expect(text.hasPrefix("digraph {\n"))
+                #expect(text.contains("_\(rule) [label=\"\(rule): Int\\n42\"];"))
+                #expect(text.contains("_\(source) -> _\(rule);"))
+                #expect(!graph.graphvizDescription(includeValues: false).contains("\\n42"))
+                let cut = takeDescription(__OAGGraphCopyDotDescription(graph, true, 1))
+                #expect(cut.contains("\\n4...\""))
+            }
+        }
+    }
+
     @Test
     func jsonListsNodesAndEdges() throws {
         let graph = Graph()
@@ -44,5 +81,25 @@ struct GraphDescriptionTests {
         #expect(nodes.compactMap { $0["id"] as? Int } == ids.map(Int.init))
         #expect(nodes.first?["value"] as? String == "a \"quoted\"\nline")
         #expect(edges.map { [$0["src"] as? Int, $0["dst"] as? Int] } == [[Int(ids[1]), Int(ids[2])]])
+    }
+
+    @Test
+    func stackListsTheRunningRulesInnermostFirst() {
+        let graph = Graph()
+        let subgraph = Subgraph(graph: graph)
+        withExtendedLifetime((graph, subgraph)) {
+            subgraph.apply {
+                let inner = Attribute(StackRule())
+                let outer = Attribute(OuterRule(inner: inner, maxFrames: 4))
+                let lines = outer.value.split(separator: "\n")
+                let first = "#0 \(inner.identifier.rawValue) "
+                #expect(lines.count == 3)
+                // The inner rule ran inside the outer one, which then asks again alone.
+                #expect(lines.first?.hasPrefix(first) == true)
+                #expect(lines.dropFirst().first == "... 1 more")
+                #expect(lines.dropFirst(2).first?.hasPrefix("#0 \(outer.identifier.rawValue) ") == true)
+                #expect(Graph.stackDescription(maxFrames: 4).isEmpty)
+            }
+        }
     }
 }

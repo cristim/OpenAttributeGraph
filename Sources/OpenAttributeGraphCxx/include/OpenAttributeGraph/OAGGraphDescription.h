@@ -58,6 +58,11 @@ OAG_EXPORT
 OAG_REFINED_FOR_SWIFT
 char *OAGGraphCopyJSONDescription(OAGGraphRef _Nullable graph, bool include_values, size_t truncation_limit);
 
+// The rules being evaluated on this thread, a line each, the innermost first and at most `max_frames` of them.
+OAG_EXPORT
+OAG_REFINED_FOR_SWIFT
+char *OAGGraphCopyStackDescription(long max_frames);
+
 OAG_EXPORT
 OAG_REFINED_FOR_SWIFT
 _Nullable CFTypeRef OAGGraphDescription(_Nullable OAGGraphRef graph, CFDictionaryRef options) OAG_SWIFT_NAME(OAGGraphRef.description(_:options:));

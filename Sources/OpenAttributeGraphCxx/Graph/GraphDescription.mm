@@ -16,13 +16,18 @@ const CFStringRef OAGDescriptionFormat = CFSTR("format");
 const CFStringRef OAGDescriptionIncludeValues = CFSTR("include-values");
 // GUESS: the key strings.
 const CFStringRef OAGDescriptionTruncationLimit = CFSTR("truncation-limit");
+const CFStringRef OAGDescriptionMaxFrames = CFSTR("max-frames");
 
 CFTypeRef OAG::Graph::description(const Graph * _Nullable graph, NSDictionary* dic) {
     NSString *format = dic[(__bridge NSString *)OAGDescriptionFormat];
     const bool includeValues = [dic[(__bridge NSString *)OAGDescriptionIncludeValues] boolValue];
     const size_t limit = [dic[(__bridge NSString *)OAGDescriptionTruncationLimit] unsignedLongValue];
     char *text = nullptr;
-    if ([format isEqualToString:(__bridge NSString *)OAGDescriptionFormatDictionary]) {
+    if ([format isEqualToString:@"stack/text"]) {
+        // GUESS: this format, which is where maxFrames applies.
+        NSNumber *frames = dic[(__bridge NSString *)OAGDescriptionMaxFrames];
+        text = OAGGraphCopyStackDescription(frames != nil ? frames.longValue : LONG_MAX);
+    } else if ([format isEqualToString:(__bridge NSString *)OAGDescriptionFormatDictionary]) {
         text = copy_json_description(graph, includeValues, limit);
     } else if (graph != nullptr && [format isEqualToString:(__bridge NSString *)OAGDescriptionFormatDot]) {
         text = copy_dot_description(graph, includeValues, limit);
