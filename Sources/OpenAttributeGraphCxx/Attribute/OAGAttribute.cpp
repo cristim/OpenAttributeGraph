@@ -25,9 +25,6 @@ namespace {
 thread_local OAGAttribute updatingAttribute = OAGAttributeNil;
 // The rule being updated was evaluated before and is evaluated again because an input of it changed.
 thread_local bool updatingAttributeWasStale = false;
-// Numbers the evaluations of rules; the one running on this thread, or 0.
-thread_local uint64_t currentUpdate = 0;
-uint64_t updateOf(OAGAttribute attribute);
 }
 
 OAGAttribute OAGGraphGetCurrentAttribute(void) {
@@ -39,7 +36,6 @@ OAGAttribute OAGGraphGetCurrentAttribute(void) {
 extern "C" OAGAttribute OAGGraphExchangeUpdatingAttribute(OAGAttribute attribute) {
     const OAGAttribute previous = updatingAttribute;
     updatingAttribute = attribute;
-    currentUpdate = updateOf(attribute);
     return previous;
 }
 
@@ -53,12 +49,27 @@ bool OAGGraphCurrentAttributeWasModified(void) {
 namespace {
 struct ObservedGeneration {
     OAGAttribute owner;
+    // What the owner read: the attribute itself, or one with an offset or an indirect one that leads to it.
+    OAGAttribute readAs;
+    ObservedGeneration *next;
     // The generation of the input when the owner last read it, the update of that read, and the generation the
     // owner had read before that update.
-    uint64_t generation;
-    ObservedGeneration *next;
+    uint64_t generation = 0;
     uint64_t update = 0;
     uint64_t previousGeneration = 0;
+    // Set by OAGGraphAddInput: an input also in updates that do not read it.
+    bool added = false;
+
+    // Called once the owner has seen `current` in `ownerUpdate`. Every read in one update gets the same answer:
+    // changed since the owner's earlier updates.
+    bool observe(uint64_t current, uint64_t ownerUpdate) {
+        if (update != ownerUpdate) {
+            update = ownerUpdate;
+            previousGeneration = generation;
+        }
+        generation = current;
+        return previousGeneration != current;
+    }
 };
 
 struct StoredAttribute {
@@ -93,8 +104,9 @@ struct StoredAttribute {
     bool subgraphInvalid = false;
     // Holds a value set from outside: its rule does nothing.
     bool external = false;
-    // The latest evaluation of the rule (currentUpdate while it runs).
+    // Numbers of the latest evaluation of the rule (the running one while it is updating) and of the one before.
     uint64_t update = 0;
+    uint64_t previousUpdate = 0;
     // What OAGGraphGetAttributeInfo hands out; created on first use and kept for the life of the attribute.
     OAGAttributeType *typeInfo = nullptr;
 };
@@ -109,14 +121,6 @@ StoredAttribute *findAttribute(OAGAttribute id) {
         if (entry->id == id) return entry;
     }
     return nullptr;
-}
-
-uint64_t updateOf(OAGAttribute attribute) {
-    pthread_mutex_lock(&attributeLock);
-    auto *entry = findAttribute(attribute);
-    const uint64_t update = entry != nullptr ? entry->update : 0;
-    pthread_mutex_unlock(&attributeLock);
-    return update;
 }
 
 // A value taken out of an attribute to be destroyed once attributeLock is released: destroying a value can run
@@ -148,13 +152,13 @@ TakenValue take_value_locked(StoredAttribute *entry) {
 }
 
 // Called with attributeLock held.
-ObservedGeneration *findOrAddObserver(StoredAttribute *input, OAGAttribute owner) {
+ObservedGeneration *findOrAddObserver(StoredAttribute *input, OAGAttribute owner, OAGAttribute readAs) {
     auto **cursor = &input->observers;
-    while (*cursor != nullptr && (*cursor)->owner != owner) {
+    while (*cursor != nullptr && ((*cursor)->owner != owner || (*cursor)->readAs != readAs)) {
         cursor = &(*cursor)->next;
     }
     if (*cursor == nullptr) {
-        *cursor = new ObservedGeneration{owner, 0, nullptr};
+        *cursor = new ObservedGeneration{owner, readAs, nullptr};
     }
     return *cursor;
 }
@@ -181,7 +185,7 @@ void invalidateObservers(StoredAttribute *source) {
 }
 
 // Called with attributeLock held. A rule gives up its value and produces a new one on the next read. An external
-// attribute has nothing to produce one, so it keeps its value and only counts as changed.
+// attribute may have nothing to produce one, so it keeps its value and counts as changed.
 TakenValue invalidate_value_locked(StoredAttribute *entry) {
     TakenValue taken;
     if (entry->ruleIndex != 0 && !entry->external) {
@@ -189,6 +193,7 @@ TakenValue invalidate_value_locked(StoredAttribute *entry) {
         entry->evaluated = false;
     } else {
         ++entry->generation;
+        entry->needsEvaluation = entry->external;
     }
     invalidateObservers(entry);
     return taken;
@@ -296,7 +301,7 @@ void OAGGraphAddInput(OAGAttribute attribute1, OAGAttribute attribute2, OAGInput
     pthread_mutex_lock(&attributeLock);
     auto *input = findAttribute(attribute2);
     if (input != nullptr && findAttribute(attribute1) != nullptr) {
-        findOrAddObserver(input, attribute1);
+        findOrAddObserver(input, attribute1, attribute2)->added = true;
     }
     pthread_mutex_unlock(&attributeLock);
 }
@@ -428,7 +433,9 @@ OAGAttribute OAGGraphCreateAttribute(long index, const void *body, const void * 
     return entry->id;
 }
 
-const OAGValue OAGGraphGetValue(OAGAttribute attribute, OAGValueOptions options, OAGTypeID type) {
+namespace {
+// Reads `attribute` for the rule being updated and records it as its input `readAs`; nil only brings it up to date.
+OAGValue get_value(OAGAttribute attribute, OAGAttribute readAs, OAGValueOptions options, OAGTypeID type) {
     pthread_mutex_lock(&attributeLock);
     auto *entry = findAttribute(attribute);
     // An indirect attribute with a dependency (OAGGraphSetIndirectDependency, as AnyGesture and AnyView set) is read
@@ -439,7 +446,7 @@ const OAGValue OAGGraphGetValue(OAGAttribute attribute, OAGValueOptions options,
         auto *dependencyEntry = findAttribute(dependency);
         const OAGTypeID dependencyType = dependencyEntry != nullptr ? reinterpret_cast<OAGTypeID>(dependencyEntry->type) : nullptr;
         pthread_mutex_unlock(&attributeLock);
-        OAGGraphGetValue(dependency, options, dependencyType);
+        get_value(dependency, readAs, options, dependencyType);
         pthread_mutex_lock(&attributeLock);
         entry = findAttribute(attribute);
     }
@@ -449,7 +456,7 @@ const OAGValue OAGGraphGetValue(OAGAttribute attribute, OAGValueOptions options,
         auto *parentEntry = findAttribute(parent);
         const OAGTypeID parentType = parentEntry != nullptr ? reinterpret_cast<OAGTypeID>(parentEntry->type) : nullptr;
         pthread_mutex_unlock(&attributeLock);
-        const OAGValue base = OAGGraphGetValue(parent, options, parentType);
+        const OAGValue base = get_value(parent, readAs, options, parentType);
         return {base.value != nullptr ? static_cast<const char *>(base.value) + offset : nullptr, base.flags};
     }
     const bool needsUpdate = entry != nullptr && (!entry->hasValue || entry->needsEvaluation) &&
@@ -457,6 +464,7 @@ const OAGValue OAGGraphGetValue(OAGAttribute attribute, OAGValueOptions options,
     const bool wasStale = needsUpdate && entry->hasValue;
     if (needsUpdate) {
         entry->updating = true;
+        entry->previousUpdate = entry->update;
         entry->update = ++updateCount;
         entry->needsEvaluation = false;
     }
@@ -466,12 +474,9 @@ const OAGValue OAGGraphGetValue(OAGAttribute attribute, OAGValueOptions options,
         const bool previousWasStale = updatingAttributeWasStale;
         updatingAttribute = attribute;
         updatingAttributeWasStale = wasStale;
-        const uint64_t previousUpdate = currentUpdate;
-        currentUpdate = entry->update;
         OAGSwiftUpdateRule(entry->ruleIndex, entry->body, attribute);
         updatingAttribute = previous;
         updatingAttributeWasStale = previousWasStale;
-        currentUpdate = previousUpdate;
         pthread_mutex_lock(&attributeLock);
         entry->updating = false;
         entry->evaluated = true;
@@ -488,18 +493,19 @@ const OAGValue OAGGraphGetValue(OAGAttribute attribute, OAGValueOptions options,
          requestedType->getValueWitnesses()->getStride() <= entry->type->getValueWitnesses()->getStride());
     const void *value = compatibleType ? entry->storage : nullptr;
     OAGChangedValueFlags flags = static_cast<OAGChangedValueFlags>(0);
-    if (value != nullptr && updatingAttribute != OAGAttributeNil && updatingAttribute != attribute) {
-        ObservedGeneration *observer = findOrAddObserver(entry, updatingAttribute);
-        // Every read in one update gets the same answer: changed since the owner's earlier updates.
-        if (observer->update != currentUpdate) {
-            observer->update = currentUpdate;
-            observer->previousGeneration = observer->generation;
+    if (value != nullptr && readAs != OAGAttributeNil && updatingAttribute != attribute) {
+        if (auto *owner = findAttribute(updatingAttribute); owner != nullptr &&
+            findOrAddObserver(entry, updatingAttribute, readAs)->observe(entry->generation, owner->update)) {
+            flags = OAGChangedValueFlagsChanged;
         }
-        observer->generation = entry->generation;
-        if (observer->previousGeneration != entry->generation) flags = OAGChangedValueFlagsChanged;
     }
     pthread_mutex_unlock(&attributeLock);
     return OAGValue { value, flags };
+}
+}
+
+const OAGValue OAGGraphGetValue(OAGAttribute attribute, OAGValueOptions options, OAGTypeID type) {
+    return get_value(attribute, attribute, options, type);
 }
 
 bool OAGGraphSetValue(OAGAttribute attribute, const void *value, OAGTypeID type) {
@@ -656,30 +662,36 @@ void OAGGraphWithUpdate(
     callback(context);
 }
 
+// The inputs are those the rule read in its previous update or so far in this one, and those of OAGGraphAddInput.
 bool OAGGraphAnyInputsChanged(const OAGAttribute *excluded_inputs, size_t count) {
-    if (updatingAttribute == OAGAttributeNil) return false;
-    std::vector<std::pair<OAGAttribute, OAGTypeID>> inputs;
     pthread_mutex_lock(&attributeLock);
-    // Reads are recorded on the source of an offset or indirect attribute.
-    std::vector<OAGAttribute> excluded;
-    for (size_t i = 0; i < count; ++i) {
-        OAGAttribute id = excluded_inputs[i];
-        for (auto *entry = findAttribute(id); entry != nullptr && entry->parent != OAGAttributeNil; entry = findAttribute(id)) {
-            id = entry->parent;
-        }
-        excluded.push_back(id);
-    }
-    for (auto *entry = attributes; entry != nullptr; entry = entry->next) {
-        if (std::find(excluded.begin(), excluded.end(), entry->id) != excluded.end()) continue;
+    auto *owner = findAttribute(updatingAttribute);
+    std::vector<std::pair<StoredAttribute *, ObservedGeneration *>> inputs;
+    for (auto *entry = owner != nullptr ? attributes : nullptr; entry != nullptr; entry = entry->next) {
+        if (entry->subgraphInvalid) continue;
         for (auto *observer = entry->observers; observer != nullptr; observer = observer->next) {
-            if (observer->owner == updatingAttribute) inputs.emplace_back(entry->id, reinterpret_cast<OAGTypeID>(entry->type));
+            if (observer->owner != owner->id) continue;
+            if (!observer->added && observer->update != owner->previousUpdate && observer->update != owner->update) continue;
+            if (std::find(excluded_inputs, excluded_inputs + count, observer->readAs) != excluded_inputs + count) continue;
+            inputs.emplace_back(entry, observer);
         }
     }
     pthread_mutex_unlock(&attributeLock);
-    // Reading brings a stale input up to date. All of them are read, so that the next update compares with this one.
-    bool changed = false;
-    for (const auto &[input, type] : inputs) {
-        if (OAGGraphGetValue(input, 0, type).flags & OAGChangedValueFlagsChanged) changed = true;
+    // Entries and observers are never freed. A stale input is brought up to date first, without counting as read.
+    for (const auto &[entry, observer] : inputs) {
+        get_value(entry->id, OAGAttributeNil, 0, reinterpret_cast<OAGTypeID>(entry->type));
     }
+    bool changed = false;
+    pthread_mutex_lock(&attributeLock);
+    for (const auto &[entry, observer] : inputs) {
+        if (observer->added) {
+            // The rule may never read it, so this is where the change is used up.
+            changed |= observer->observe(entry->generation, owner->update);
+        } else {
+            const bool readNow = observer->update == owner->update;
+            changed |= (readNow ? observer->previousGeneration : observer->generation) != entry->generation;
+        }
+    }
+    pthread_mutex_unlock(&attributeLock);
     return changed;
 }
