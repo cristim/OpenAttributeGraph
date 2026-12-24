@@ -579,6 +579,32 @@ struct ReadRecorderTests {
     }
 
     @Test
+    func anInputAssignedAfterAReadThroughAStaleRuleIsNotMissed() {
+        let graph = Graph()
+        Subgraph(graph: graph).apply {
+            let log = Log()
+            let input = Attribute(value: 1)
+            let trigger = Attribute(value: 1)
+            let lender = Attribute(BodyRule { trigger.value })
+            let rule = Attribute(BodyRule {
+                log.owner += 1
+                if log.owner == 1 { _ = lender.value }
+                let read = AnyRuleContext(attribute: lender.identifier)[input]
+                if log.owner == 2 { input.value = 2 }
+                return read
+            })
+            #expect(rule.value == 1)
+
+            // Both rules are stale; the second evaluation reads through the lender without evaluating it.
+            trigger.value = 2
+            #expect(rule.value == 1)
+            #expect(lender.value == 2)
+            #expect(rule.value == 2)
+        }
+        withExtendedLifetime(graph) {}
+    }
+
+    @Test
     func aReadInsideWithoutUpdateIsNoInput() {
         let graph = Graph()
         Subgraph(graph: graph).apply {

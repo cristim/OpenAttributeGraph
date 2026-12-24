@@ -305,7 +305,7 @@ void invalidateObservers(StoredAttribute *source, bool stored = false) {
             auto *rule = findAttribute(observer->owner);
             if (rule == nullptr) continue;
             if (rule->updating) {
-                if (behindMarked || observer->handed == rule->update) missedMarkAt = updateCount;
+                if (!stored || behindMarked || observer->handed == rule->update) missedMarkAt = updateCount;
                 continue;
             }
             if (stored && input == source && source->staleSince > missedMarkAt && rule->update > source->staleSince &&
