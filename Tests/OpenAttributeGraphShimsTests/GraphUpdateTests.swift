@@ -5,8 +5,37 @@
 import OpenAttributeGraphShims
 import Testing
 
+private typealias CounterQueryType = Graph.CounterQueryType
+
 private final class Log {
     var runs = 0
+    var counters: [UInt64] = []
+}
+
+private struct IncrementRule: Rule {
+    typealias Value = Int
+
+    let source: Attribute<Int>
+
+    var value: Int { source.value + 1 }
+}
+
+private struct UpdatingRule: Rule {
+    typealias Value = Int
+
+    let graph: Graph
+    let other: Graph
+    let log: Log
+
+    var value: Int {
+        log.counters = [
+            graph.counter(for: .threadUpdating),
+            graph.counter(for: .contextThreadUpdating),
+            other.counter(for: .contextThreadUpdating),
+            Graph.withoutUpdate { graph.counter(for: .threadUpdating) },
+        ]
+        return 0
+    }
 }
 
 private struct Pair {
@@ -110,5 +139,73 @@ struct GraphUpdateTests {
             #expect(kept.hasValue)
         }
         withExtendedLifetime(other) {}
+    }
+
+    @Test
+    func countsNodesSubgraphsUpdatesAndChanges() {
+        withGraph { graph in
+            let source = Attribute(value: 1)
+            let inner = Attribute(IncrementRule(source: source))
+            let outer = Attribute(IncrementRule(source: inner))
+            #expect(graph.counter(for: .nodes) == 3)
+            let child = Subgraph(graph: graph)
+            child.apply { _ = Attribute(value: 0) }
+            #expect(graph.counter(for: .subgraphs) == 2)
+            child.invalidate()
+            #expect(graph.counter(for: .subgraphs) == 1)
+            #expect(graph.counter(for: .createdSubgraphs) == 2)
+            #expect(graph.counter(for: .nodes) == 3)
+            #expect(graph.counter(for: .createdNodes) == 4)
+
+            let before = [CounterQueryType.transactions, .updates, .changes].map { graph.counter(for: $0) }
+            _ = outer.value
+            let after = [CounterQueryType.transactions, .updates, .changes].map { graph.counter(for: $0) }
+            #expect(zip(after, before).map { $0 - $1 } == [1, 2, 2])
+            source.value = 2
+            #expect(graph.counter(for: .changes) == after[2] + 1)
+            #expect(graph.counter(for: .graphID) != 0)
+            #expect(graph.counter(for: .contextID) != Graph(shared: graph).counter(for: .contextID))
+        }
+    }
+
+    @Test
+    func tellsWhetherTheThreadIsUpdating() {
+        withGraph { graph in
+            let other = Graph(shared: graph)
+            let log = Log()
+            let rule = Attribute(UpdatingRule(graph: graph, other: other, log: log))
+            #expect(graph.counter(for: .threadUpdating) == 0)
+            _ = rule.value
+            #expect(log.counters == [1, 1, 0, 0])
+            #expect(graph.counter(for: .threadUpdating) == 0)
+        }
+    }
+
+    @Test
+    func needsAnUpdateFromTheRequestToTheNextOne() {
+        withGraph { graph in
+            let rule = Attribute(IncrementRule(source: Attribute(value: 1)))
+            #expect(graph.counter(for: .needsUpdate) == 0)
+            graph.setNeedsUpdate()
+            #expect(graph.counter(for: .needsUpdate) == 1)
+            #expect(graph.counter(for: .contextNeedsUpdate) == 1)
+            #expect(Graph(shared: graph).counter(for: .contextNeedsUpdate) == 0)
+            _ = rule.value
+            #expect(graph.counter(for: .needsUpdate) == 0)
+            #expect(graph.counter(for: .contextNeedsUpdate) == 0)
+        }
+    }
+
+    @Test
+    func countsTheUpdatesPassedToTheMainThreadHandler() {
+        withGraph { graph in
+            let source = Attribute(value: 1)
+            let rule = Attribute(IncrementRule(source: source))
+            _ = rule.value
+            #expect(graph.mainUpdates == 0)
+            source.value = 2
+            graph.withMainThreadHandler({ $0() }) { _ = rule.value }
+            #expect(graph.mainUpdates == 1)
+        }
     }
 }

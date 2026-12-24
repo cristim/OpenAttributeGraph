@@ -157,29 +157,36 @@ uint64_t OAGGraphGetCounter(OAGGraphRef graph, OAGGraphCounterQueryType query) {
         OAG::precondition_failure("invalidated graph");
     }
     OAG::Graph::Context& context = graph->context;
+    const OAG::Graph &data = context.get_graph();
     switch (query) {
         case OAGGraphCounterQueryTypeNodes:
-            return context.get_graph().get_counter_0();
+            return data.nodes;
         case OAGGraphCounterQueryTypeTransactions:
-            return context.get_graph().get_counter_1();
+            return data.transactions;
         case OAGGraphCounterQueryTypeUpdates:
-            return context.get_graph().get_counter_2();
+            return data.updates;
         case OAGGraphCounterQueryTypeChanges:
-            return context.get_graph().get_counter_3();
+            return data.changes;
         case OAGGraphCounterQueryTypeContextID:
-            return context.get_graph().get_counter_4();
+            return context.get_id();
         case OAGGraphCounterQueryTypeGraphID:
-            return context.get_graph().get_counter_5();
+            return data.id;
         case OAGGraphCounterQueryTypeContextThreadUpdating:
             return context.thread_is_updating();
         case OAGGraphCounterQueryTypeThreadUpdating:
-            return context.get_graph().thread_is_updating();
+            return data.thread_is_updating();
         case OAGGraphCounterQueryTypeContextNeedsUpdate:
-            return context.get_graph().get_counter_8();
+            return context.needs_update();
         case OAGGraphCounterQueryTypeNeedsUpdate:
-            return context.get_graph().get_counter_9();
+            return data.needsUpdateAt == data.transactions + 1;
         case OAGGraphCounterQueryTypeMainThreadUpdates:
-            return context.get_graph().get_counter_10();
+            return data.mainThreadUpdates;
+        case OAGGraphCounterQueryTypeCreatedNodes:
+            return data.createdNodes;
+        case OAGGraphCounterQueryTypeSubgraphs:
+            return data.subgraphs;
+        case OAGGraphCounterQueryTypeCreatedSubgraphs:
+            return data.createdSubgraphs;
         default:
             return 0;
     }
@@ -191,8 +198,8 @@ void OAGGraphSetUpdate(const void * _Nullable value) {
 
 const void * _Nullable OAGGraphClearUpdate(void) {
     void * value = pthread_getspecific(OAG::Graph::current_key());
-    bool isDirty = (uint64_t)value & 0x1;
-    if (value != nullptr && isDirty) {
+    const bool isHidden = (uint64_t)value & 0x1;
+    if (value != nullptr && !isHidden) {
         pthread_setspecific(OAG::Graph::current_key(), (void *)((uint64_t)value | 0x1));
     }
     return value;
@@ -202,7 +209,7 @@ void OAGGraphSetNeedsUpdate(OAGGraphRef graph) {
     if (graph->context.isInvalid()) {
         OAG::precondition_failure("invalidated graph");
     }
-    // graph->context->set_needs_update();
+    graph->context.set_needs_update();
 }
 
 bool OAGGraphBeginDeferringSubgraphInvalidation(OAGGraphRef graph) {

@@ -34,6 +34,8 @@ struct SubgraphLinks {
     bool invalid = false;
     // Set and read by the owner of the subgraph only.
     uint32_t index = 0;
+    // Never freed, unlike the graph object it was created with.
+    OAG::Graph *graph = nullptr;
 };
 
 pthread_mutex_t linksLock = PTHREAD_MUTEX_INITIALIZER;
@@ -115,6 +117,7 @@ void invalidate_subtree(OAGSubgraphRef root) {
         auto it = links.find(subgraph);
         if (it == links.end() || it->second.invalid) continue;
         it->second.invalid = true;
+        if (it->second.graph != nullptr) --it->second.graph->subgraphs;
         doomed.push_back(subgraph);
         for (OAGSubgraphRef child : it->second.children) pending.push_back(child);
     }
@@ -203,7 +206,9 @@ OAGSubgraphRef OAGSubgraphCreate2(OAGGraphRef cf_graph, OAGAttribute attribute) 
     }
     cf_subgrah->subgraph = new OAG::Subgraph((OAG::SubgraphObject *)cf_subgrah, context, attribute);
     pthread_mutex_lock(&linksLock);
-    links[cf_subgrah] = SubgraphLinks();
+    links[cf_subgrah].graph = &context.get_graph();
+    ++context.get_graph().subgraphs;
+    ++context.get_graph().createdSubgraphs;
     pthread_mutex_unlock(&linksLock);
     return cf_subgrah;
 }
@@ -395,6 +400,12 @@ void OAGSubgraphUpdate(OAGSubgraphRef cf_subgraph, OAGAttributeFlags flags) {
     // since they were created or since an input changed. Nothing reads them (SwiftUI's transactional attributes run
     // their effects when they are evaluated), and evaluating them may create more of them, so repeat until none is left.
     const OAG::AttributeUse use;
+    pthread_mutex_lock(&linksLock);
+    const auto self = links.find(cf_subgraph);
+    OAG::Graph *graph = self != links.end() ? self->second.graph : nullptr;
+    pthread_mutex_unlock(&linksLock);
+    // All its evaluations belong to one transaction.
+    const OAG::Graph::UpdateScope scope(graph, OAGSubgraphGetGraph(cf_subgraph));
     for (int pass = 0; pass < 64; ++pass) {
         pthread_mutex_lock(&linksLock);
         const auto tree = subtree_locked(cf_subgraph);

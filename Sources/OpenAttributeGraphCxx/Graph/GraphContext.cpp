@@ -22,7 +22,7 @@ _context(nullptr),
 _id(OAGMakeUniqueID()),
 _invalidation_callback(nullptr),
 _update_callback(nullptr),
-unknown1(0),
+_needsUpdateAt(0),
 unknown2(0),
 unknown3(0),
 _isInvalid(false) {
@@ -55,6 +55,16 @@ void OAG::Graph::Context::set_update_callback(ClosureFunction<void> callback) OA
     const void *old = _update_callback.context();
     _update_callback = callback;
     if (old != nullptr) swift_release(const_cast<void *>(old));
+}
+
+// GUESS: an update is needed from the request until the graph starts its next update.
+void OAG::Graph::Context::set_needs_update() OAG_NOEXCEPT {
+    _needsUpdateAt = _graph->transactions + 1;
+    _graph->needsUpdateAt = _needsUpdateAt.load();
+}
+
+bool OAG::Graph::Context::needs_update() const OAG_NOEXCEPT {
+    return _needsUpdateAt == _graph->transactions + 1;
 }
 
 const bool OAG::Graph::Context::thread_is_updating() const OAG_NOEXCEPT {

@@ -179,6 +179,12 @@ bool reads_through_locked(OAGAttribute id, OAGAttribute via) {
     return false;
 }
 
+// Called with attributeLock held, for every new value and every signal.
+void count_change_locked(StoredAttribute *entry) {
+    ++entry->generation;
+    if (entry->data != nullptr) ++entry->data->changes;
+}
+
 // A value taken out of an attribute to be destroyed once attributeLock is released: destroying a value can run
 // arbitrary deinitializers (releasing a Swift object whose deinit invalidates a subgraph, for one), and those use the
 // graph, so they must not run under the lock.
@@ -310,6 +316,7 @@ void destroy_attribute(StoredAttribute *entry) {
     }
     free(entry->typeInfo);
     if (entry->ruleIndex != 0) OAGSwiftReleaseRuleType(entry->ruleIndex);
+    if (entry->data != nullptr) --entry->data->nodes;
     delete entry;
 }
 
@@ -412,7 +419,7 @@ TakenValue invalidate_value_locked(StoredAttribute *entry) {
         taken = take_value_locked(entry);
         entry->evaluated = false;
     } else {
-        ++entry->generation;
+        count_change_locked(entry);
         entry->needsEvaluation = entry->external;
     }
     invalidateObservers(entry);
@@ -814,6 +821,10 @@ OAGAttribute OAGGraphCreateAttribute(long index, const void *body, const void * 
                                       OAGAttributeNil, OAGAttributeNil, 0,
                                       value != nullptr ? 1u : 0u, nullptr, subgraph, graph, nullptr};
     entry->data = graph != nullptr ? &graph->context.get_graph() : nullptr;
+    if (entry->data != nullptr) {
+        ++entry->data->nodes;
+        ++entry->data->createdNodes;
+    }
     entry->external = isRule && (OAGSwiftRuleFlags(index) & OAGAttributeTypeFlagsExternal) != 0;
     // Its value comes from outside: only a read without a value, or an invalidation, runs its body.
     if (entry->external) {
@@ -890,7 +901,17 @@ OAGValue get_value(OAGAttribute attribute, OAGAttribute readAs, OAGValueOptions 
         updatingAttributeWasStale = wasStale;
         const void *previousSubgraph = updatingSubgraph;
         updatingSubgraph = OAGSubgraphGetCurrent();
-        OAGSwiftUpdateRule(entry->ruleIndex, entry->body, attribute);
+        {
+            const OAG::Graph::UpdateScope scope(entry->data, entry->graph);
+            if (entry->data != nullptr) {
+                ++entry->data->updates;
+                if (OAGSwiftMainThreadHandlerGraph() == entry->graph &&
+                    (OAGSwiftRuleFlags(entry->ruleIndex) & OAGAttributeTypeFlagsMainThread) != 0) {
+                    ++entry->data->mainThreadUpdates;
+                }
+            }
+            OAGSwiftUpdateRule(entry->ruleIndex, entry->body, attribute);
+        }
         updatingAttribute = previous;
         updatingAttributeWasStale = previousWasStale;
         updatingSubgraph = previousSubgraph;
@@ -956,7 +977,7 @@ bool OAGGraphSetValue(OAGAttribute attribute, const void *value, OAGTypeID type)
     auto *destination = reinterpret_cast<swift::OpaqueValue *>(entry->storage);
     auto *source = reinterpret_cast<swift::OpaqueValue *>(const_cast<void *>(value));
     if (entry->hasValue && source == destination) {
-        ++entry->generation;
+        count_change_locked(entry);
         invalidateObservers(entry);
         pthread_mutex_unlock(&attributeLock);
         return true;
@@ -965,7 +986,7 @@ bool OAGGraphSetValue(OAGAttribute attribute, const void *value, OAGTypeID type)
     TakenValue replaced = take_value_locked(entry);
     entry->type->vw_initializeWithCopy(destination, source);
     entry->hasValue = true;
-    ++entry->generation;
+    count_change_locked(entry);
     invalidateObservers(entry);
     pthread_mutex_unlock(&attributeLock);
     replaced.destroy();
@@ -1145,7 +1166,15 @@ void OAGGraphWithUpdate(
     if (attribute != previous) updatingAttributeWasStale = false;
     updatingAttribute = attribute;
     updatingSubgraph = OAGSubgraphGetCurrent();
-    callback(context);
+    pthread_mutex_lock(&attributeLock);
+    auto *entry = resolve_locked(attribute);
+    OAG::Graph *data = entry != nullptr ? entry->data : nullptr;
+    const OAGGraphRef graph = entry != nullptr ? entry->graph : nullptr;
+    pthread_mutex_unlock(&attributeLock);
+    {
+        const OAG::Graph::UpdateScope scope(data, graph);
+        callback(context);
+    }
     updatingAttribute = previous;
     updatingAttributeWasStale = previousWasStale;
     updatingSubgraph = previousSubgraph;

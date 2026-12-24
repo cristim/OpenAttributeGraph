@@ -39,16 +39,46 @@ void OAG::Graph::stop_profiling() OAG_NOEXCEPT {
     // TODO
 }
 
-const bool OAG::Graph::thread_is_updating() const OAG_NOEXCEPT {
-    void *current = pthread_getspecific(current_key());
-    if (!current) {
-        return false;
+namespace {
+void *frame_of(void *value) {
+    return reinterpret_cast<void *>(reinterpret_cast<uintptr_t>(value) & ~static_cast<uintptr_t>(1));
+}
+}
+
+OAG::Graph::UpdateScope::UpdateScope(Graph *graph, OAGGraphRef ref) OAG_NOEXCEPT :
+_graph(graph),
+_context(ref != nullptr ? &ref->context : nullptr),
+_previous(nullptr) {
+    if (_graph == nullptr) return;
+    if (!graph->has_update_on_this_thread()) ++graph->transactions;
+    _previous = pthread_getspecific(current_key());
+    pthread_setspecific(current_key(), this);
+}
+
+OAG::Graph::UpdateScope::~UpdateScope() OAG_NOEXCEPT {
+    if (_graph != nullptr) pthread_setspecific(current_key(), _previous);
+}
+
+// Hidden updates count too.
+bool OAG::Graph::has_update_on_this_thread() const OAG_NOEXCEPT {
+    for (void *value = pthread_getspecific(current_key()); value != nullptr;) {
+        auto *scope = static_cast<const UpdateScope *>(frame_of(value));
+        if (scope->_graph == this) return true;
+        value = scope->_previous;
     }
-    // TODO
     return false;
 }
 
-const bool OAG::Graph::is_context_updating(const OAG::Graph::Context&) const OAG_NOEXCEPT {
-    // TODO
+const bool OAG::Graph::thread_is_updating() const OAG_NOEXCEPT {
+    void *current = pthread_getspecific(current_key());
+    return current == frame_of(current) && has_update_on_this_thread();
+}
+
+const bool OAG::Graph::is_context_updating(const OAG::Graph::Context &context) const OAG_NOEXCEPT {
+    for (void *value = pthread_getspecific(current_key()); value != nullptr;) {
+        auto *scope = static_cast<const UpdateScope *>(frame_of(value));
+        if (scope->_context == &context) return true;
+        value = scope->_previous;
+    }
     return false;
 }

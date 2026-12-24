@@ -11,6 +11,7 @@
 #include <OpenAttributeGraph/OAGUniqueID.h>
 #include <OpenAttributeGraph/Private/CFRuntime.h>
 #include <OpenAttributeGraphCxx/Data/ClosureFunction.hpp>
+#include <atomic>
 
 OAG_ASSUME_NONNULL_BEGIN
 
@@ -28,7 +29,8 @@ public:
         OAGUniqueID _id;
         ClosureFunction<void, OAGAttribute> _invalidation_callback;
         ClosureFunction<void> _update_callback;
-        uint64_t unknown1;
+        // The graph's transaction count, plus one, when an update was last asked for.
+        std::atomic<uint64_t> _needsUpdateAt;
         uint32_t unknown2;
         uint32_t unknown3;
         bool _isInvalid;
@@ -38,6 +40,13 @@ public:
         ~Context() OAG_NOEXCEPT;
         
         const bool thread_is_updating() const OAG_NOEXCEPT;
+
+        OAGUniqueID get_id() const OAG_NOEXCEPT {
+            return _id;
+        }
+
+        void set_needs_update() OAG_NOEXCEPT;
+        bool needs_update() const OAG_NOEXCEPT;
         
         OAG_INLINE OAG_CONSTEXPR
         const bool has_graph() const OAG_NOEXCEPT {
@@ -90,15 +99,36 @@ public:
     #endif
 private:
     static pthread_key_t _current_update_key;
-    uint64_t _counter_4;
-    uint32_t _counter_8;
-    uint64_t _counter_0;
-    bool _counter_9;
-    uint64_t _counter_5;
-    uint64_t _counter_1;
-    uint64_t _counter_2;
-    uint64_t _counter_10;
-    uint64_t _counter_3;
+    bool has_update_on_this_thread() const OAG_NOEXCEPT;
+public:
+    // A rule evaluation, subgraph update or update callback on this thread, linked to the outer one.
+    // OAGGraphClearUpdate sets the low bit of the thread's pointer to hide them.
+    class UpdateScope final {
+    public:
+        // Does nothing for a null graph. `ref` is only compared, never followed: it may be released already.
+        UpdateScope(Graph * _Nullable graph, OAGGraphRef _Nullable ref) OAG_NOEXCEPT;
+        ~UpdateScope() OAG_NOEXCEPT;
+        UpdateScope(const UpdateScope &) = delete;
+        UpdateScope &operator=(const UpdateScope &) = delete;
+    private:
+        friend class Graph;
+        const Graph * _Nullable _graph;
+        const Context * _Nullable _context;
+        void * _Nullable _previous;
+    };
+
+    const OAGUniqueID id = OAGMakeUniqueID();
+    std::atomic<uint64_t> nodes{0};
+    std::atomic<uint64_t> createdNodes{0};
+    std::atomic<uint64_t> subgraphs{0};
+    std::atomic<uint64_t> createdSubgraphs{0};
+    // Updates started on a thread that was not already updating the graph.
+    std::atomic<uint64_t> transactions{0};
+    std::atomic<uint64_t> updates{0};
+    std::atomic<uint64_t> changes{0};
+    std::atomic<uint64_t> mainThreadUpdates{0};
+    std::atomic<uint64_t> needsUpdateAt{0};
+
 public:
     #if OAG_OBJC_FOUNDATION
     static CFTypeRef description(const Graph * _Nullable graph, NSDictionary* dic);
@@ -128,51 +158,6 @@ public:
 
     const bool thread_is_updating() const OAG_NOEXCEPT;
     const bool is_context_updating(const OAG::Graph::Context&) const OAG_NOEXCEPT;
-    
-    OAG_INLINE OAG_CONSTEXPR
-    const uint64_t get_counter_4() const OAG_NOEXCEPT {
-        return _counter_4;
-    }
-    
-    OAG_INLINE OAG_CONSTEXPR
-    const uint32_t get_counter_8() const OAG_NOEXCEPT {
-        return _counter_8;
-    }
-    
-    OAG_INLINE OAG_CONSTEXPR
-    const uint64_t get_counter_0() const OAG_NOEXCEPT {
-        return _counter_0;
-    }
-    
-    OAG_INLINE OAG_CONSTEXPR
-    const bool get_counter_9() const OAG_NOEXCEPT {
-        return _counter_9;
-    }
-    
-    OAG_INLINE OAG_CONSTEXPR
-    const uint64_t get_counter_5() const OAG_NOEXCEPT {
-        return _counter_5;
-    }
-    
-    OAG_INLINE OAG_CONSTEXPR
-    const uint64_t get_counter_1() const OAG_NOEXCEPT {
-        return _counter_1;
-    }
-    
-    OAG_INLINE OAG_CONSTEXPR
-    const uint64_t get_counter_2() const OAG_NOEXCEPT {
-        return _counter_2;
-    }
-    
-    OAG_INLINE OAG_CONSTEXPR
-    const uint64_t get_counter_10() const OAG_NOEXCEPT {
-        return _counter_10;
-    }
-    
-    OAG_INLINE OAG_CONSTEXPR
-    const uint64_t get_counter_3() const OAG_NOEXCEPT {
-        return _counter_3;
-    }
 }; /* Graph */
 } /* OAG */
 
