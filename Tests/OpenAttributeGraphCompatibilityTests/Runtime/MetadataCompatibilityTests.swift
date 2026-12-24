@@ -152,7 +152,7 @@ struct MetadataCompatibilityTests {
         try #expect(String(cString: #require(optionalP)) == "Optional")
     }
 
-    @Test(.disabled(if: !compatibilityTestEnabled, "Metadata is not implemented"))
+    @Test
     func description() {
         #expect(Metadata(T1.self).description == "MetadataCompatibilityTests.T1")
         #expect(Metadata(T2.self).description == "MetadataCompatibilityTests.T2")
@@ -160,7 +160,7 @@ struct MetadataCompatibilityTests {
     }
 
     @available(*, deprecated, message: "To be removed")
-    @Test(.disabled(if: !compatibilityTestEnabled, "Metadata is not implemented"))
+    @Test
     func legacyForEachField() throws {
         for options in [Metadata.ApplyOptions.enumerateClassFields] {
             let result = Metadata(T1.self).forEachField(options: options) { name, offset, type in
@@ -237,7 +237,7 @@ struct MetadataCompatibilityTests {
         }
     }
 
-    @Test(.disabled(if: !compatibilityTestEnabled, "Metadata is not implemented"))
+    @Test
     func globalForEachField() async throws {
         forEachField(of: T1.self) { _, _, _ in
             Issue.record()
@@ -271,7 +271,7 @@ struct MetadataCompatibilityTests {
     }
 
     #if OPENATTRIBUTEGRAPH_SUPPORT_2024_API
-    @Test(.disabled(if: !compatibilityTestEnabled, "Metadata is not implemented"))
+    @Test
     func signature() {
         #expect(Metadata(T1.self).signature != Metadata(T2.self).signature)
         #expect(Metadata(T1.self).signature == Metadata(T1.self).signature)
