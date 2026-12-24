@@ -40,6 +40,22 @@ private enum NonCopyableChoice: ~Copyable {
     case second(String)
 }
 
+private struct GenericHolder<T>: ~Copyable {
+    var value: T
+    var held: NonCopyable
+}
+
+private struct LenientValue: Equatable {
+    var value: Int
+    static func == (_: Self, _: Self) -> Bool { true }
+}
+
+#if os(Linux)
+private struct PackHolder<each T> {
+    var values: (repeat each T)
+}
+#endif
+
 private func compareNonCopyable<T: ~Copyable>(_ lhs: consuming T, _ rhs: consuming T) -> Bool {
     let type: any (~Copyable).Type = T.self
     let buffers = UnsafeMutablePointer<T>.allocate(capacity: 2)
@@ -109,6 +125,12 @@ struct CompareValuesStorageTests {
         #expect(!compareValues(value, .typed(Int.self, "b")))
         #expect(!compareValues(value, .number(1)))
 
+        // Read as its metadata says, the string would be taken from the wrong bytes.
+        struct InOptionalTuple { var pair: (Int.Type, String)?; var x: Int }
+        let text = String(repeating: "long string ", count: 5)
+        #expect(compareValues(InOptionalTuple(pair: (Int.self, text), x: 1), InOptionalTuple(pair: (Int.self, text), x: 1)))
+        #expect(!compareValues(InOptionalTuple(pair: (Int.self, text), x: 1), InOptionalTuple(pair: (Int.self, "b"), x: 1)))
+
         // Read with the offsets of the payload tuple, most of the first Int64 would be skipped as padding.
         enum Skewed { case typed(Int.Type, UInt8, Int64, Int64), wide(Int, Int, Int, Int) }
         #expect(!compareValues(Skewed.typed(Int.self, 1, 0, 0), .typed(Int.self, 1, 256, 0)))
@@ -124,6 +146,58 @@ struct CompareValuesStorageTests {
             compareNonCopyable(NonCopyableChoice.first(NonCopyable(value: 1)), .first(NonCopyable(value: 2))),
         ]
         #expect(results == [true, false, true, false])
+    }
+
+    /// Metadata made at run time for these says it is copyable.
+    @Test
+    func genericNonCopyableTypes() {
+        let results = [
+            compareNonCopyable(
+                GenericHolder(value: 1, held: NonCopyable(value: 1)), GenericHolder(value: 1, held: NonCopyable(value: 1))
+            ),
+            compareNonCopyable(
+                GenericHolder(value: 1, held: NonCopyable(value: 1)), GenericHolder(value: 1, held: NonCopyable(value: 2))
+            ),
+            compareNonCopyable(
+                Result<NonCopyable, any Error>.success(NonCopyable(value: 1)), .success(NonCopyable(value: 1))
+            ),
+            compareNonCopyable(
+                Result<NonCopyable, any Error>.success(NonCopyable(value: 1)), .success(NonCopyable(value: 2))
+            ),
+        ]
+        #expect(results == [true, false, true, false])
+    }
+
+    /// Copyable generics are still read field by field, so the nested lenient `==` applies.
+    @Test
+    func genericCopyableTypes() {
+        let lhs = LenientValue(value: 1)
+        let rhs = LenientValue(value: 2)
+        #expect(compareValues(Result<LenientValue, any Error>.success(lhs), .success(rhs)))
+        #expect(compareValues(Result<LenientValue?, any Error>.success(lhs), .success(rhs)))
+        #expect(!compareValues(Result<Int, any Error>.success(1), .success(2)))
+        #expect(compareValues(Int??.some(1), .some(1)))
+        #expect(compareValues([["a"]], [["a"]]))
+        #if os(Linux)
+        #expect(compareValues(PackHolder(values: (lhs, 1)), PackHolder(values: (rhs, 1))))
+        #expect(compareValues(
+            Result<PackHolder<LenientValue>, any Error>.success(PackHolder(values: lhs)),
+            .success(PackHolder(values: rhs))
+        ))
+        #endif
+    }
+
+    @Test
+    func overrideModeAboveTheLast() {
+        struct Target: Equatable {
+            var value: Int
+            static func == (_: Self, _: Self) -> Bool { true }
+        }
+        let descriptor = Metadata(Target.self).__nominalDescriptor!
+        __OAGOverrideComparisonForTypeDescriptor(
+            UnsafeMutableRawPointer(mutating: descriptor), ComparisonMode(rawValue: 9)!
+        )
+        #expect(compareValues(Target(value: 1), Target(value: 2), mode: .bitwise))
     }
 
     /// `==` is true for unequal values, so a false result means the bytes were compared.
