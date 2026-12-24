@@ -68,7 +68,47 @@ bool contains_metatype(const Metadata *type) {
     }
 }
 
+// Metadata made at run time says it is copyable whatever its arguments are, so the descriptor is asked too.
+template <typename Descriptor>
+bool is_copyable_value(const Descriptor *descriptor, const Metadata *type) {
+    auto inverted = static_cast<const TargetContextDescriptor<InProcess> *>(descriptor)->getInvertedProtocols();
+    if (inverted == nullptr || !inverted->containsCopyable()) {
+        return true;
+    }
+    if (!descriptor->hasConditionalInvertedProtocols() ||
+        !descriptor->getConditionalInvertedProtocols().containsCopyable()) {
+        return false;
+    }
+    // Packs and values change the layout of the arguments: not walked.
+    auto &flags = descriptor->getGenericContextHeader().Flags;
+    if (flags.hasTypePacks() || flags.hasValues()) {
+        return false;
+    }
+    auto arguments = reinterpret_cast<const metadata *const *>(type) + descriptor->getGenericArgumentOffset();
+    for (auto parameter : descriptor->getGenericParams()) {
+        if (parameter.hasKeyArgument() && !(*arguments++)->is_copyable()) {
+            return false;
+        }
+    }
+    return true;
+}
+
 } // namespace
+
+bool metadata::is_copyable() const {
+    if (!getValueWitnesses()->flags.isCopyable()) {
+        return false;
+    }
+    switch (getKind()) {
+        case MetadataKind::Struct:
+            return is_copyable_value(static_cast<const TargetStructDescriptor<InProcess> *>(descriptor()), this);
+        case MetadataKind::Enum:
+        case MetadataKind::Optional:
+            return is_copyable_value(static_cast<const TargetEnumDescriptor<InProcess> *>(descriptor()), this);
+        default:
+            return true;
+    }
+}
 
 bool metadata::read_fields(std::vector<field> &fields) const {
     if (getKind() == MetadataKind::Tuple) {
@@ -128,16 +168,14 @@ bool metadata::read_fields(std::vector<field> &fields) const {
             const char *end = name + length;
             strong = !(end - literal >= 2 && end[-2] == 'X' && (end[-1] == 'w' || end[-1] == 'o' || end[-1] == 'u'));
         }
-        size_t offset = is_struct ? offsets[i] : 0;
-        // The bounds check is for any other type that is stored smaller than its metadata says.
-        if (type != nullptr &&
-            (contains_metatype(type) || (!record.isIndirectCase() && offset + type->vw_size() > vw_size()))) {
+        if (type != nullptr && contains_metatype(type)) {
             type = nullptr;
         }
         if (type == nullptr && is_struct) {
             return false;
         }
-        fields.push_back({static_cast<const metadata *>(type), offset, record.isIndirectCase(), strong});
+        fields.push_back({static_cast<const metadata *>(type), is_struct ? offsets[i] : 0,
+                          record.isIndirectCase(), strong});
     }
     return true;
 }
