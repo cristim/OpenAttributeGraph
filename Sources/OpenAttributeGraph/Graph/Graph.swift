@@ -56,6 +56,17 @@ private func graphRuleType(_ index: Int) -> GraphRuleType {
     Unmanaged<GraphRuleType>.fromOpaque(UnsafeRawPointer(bitPattern: index & ~1)!).takeUnretainedValue()
 }
 
+// Each attribute holds a reference to its rule type, so the one `typeIndex` returns can be given up after creating.
+@_cdecl("OAGSwiftRetainRuleType")
+func OAGSwiftRetainRuleType(_ index: Int) {
+    _ = Unmanaged.passUnretained(graphRuleType(index)).retain()
+}
+
+@_cdecl("OAGSwiftReleaseRuleType")
+func OAGSwiftReleaseRuleType(_ index: Int) {
+    Unmanaged.passUnretained(graphRuleType(index)).release()
+}
+
 @_cdecl("OAGSwiftRuleValueMetadata")
 func OAGSwiftRuleValueMetadata(_ index: Int) -> UnsafeRawPointer {
     UnsafeRawPointer(graphRuleType(index).valueType)
@@ -82,9 +93,10 @@ func OAGSwiftUpdateRule(_ index: Int, _ body: UnsafeMutableRawPointer, _ attribu
     handler.run {
         let outerUpdate = Graph.clearUpdate()
         Graph.setUpdate(update)
-        let outerAttribute = OAGGraphExchangeUpdatingAttribute(attribute)
+        var subgraph = Subgraph.current.map { UnsafeRawPointer(Unmanaged.passUnretained($0).toOpaque()) }
+        let outerAttribute = OAGGraphExchangeUpdatingAttribute(attribute, &subgraph)
         defer {
-            _ = OAGGraphExchangeUpdatingAttribute(outerAttribute)
+            _ = OAGGraphExchangeUpdatingAttribute(outerAttribute, &subgraph)
             Graph.setUpdate(outerUpdate)
         }
         rule.update()(body, attribute)
@@ -137,7 +149,10 @@ private final class MainThreadHandler {
 }
 
 @_silgen_name("OAGGraphExchangeUpdatingAttribute")
-private func OAGGraphExchangeUpdatingAttribute(_ attribute: AnyAttribute) -> AnyAttribute
+private func OAGGraphExchangeUpdatingAttribute(
+    _ attribute: AnyAttribute,
+    _ subgraph: inout UnsafeRawPointer?
+) -> AnyAttribute
 
 @_silgen_name("OAGGraphSetInvalidationCallback")
 private func OAGGraphSetInvalidationCallback(

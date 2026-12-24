@@ -120,6 +120,7 @@ public struct Attribute<Value> {
             update: update
         )
         identifier = OAGGraphCreateAttribute(index: index, body: body, value: value)
+        OAGSwiftReleaseRuleType(index)
         #endif
     }
 

@@ -218,6 +218,11 @@ if !(compatibilityTestCondition && buildForDarwinPlatform) {
     sharedCxxSettings.append(.define("OPENATTRIBUTEGRAPH"))
     sharedSwiftSettings.append(.define("OPENATTRIBUTEGRAPH"))
 }
+// Exports that only tests use; no other build has them.
+if envBoolValue("TEST_HOOKS") {
+    sharedCxxSettings.append(.define("OPENATTRIBUTEGRAPH_TEST_HOOKS"))
+    sharedSwiftSettings.append(.define("OPENATTRIBUTEGRAPH_TEST_HOOKS"))
+}
 
 // MARK: - Extension
 
