@@ -1181,21 +1181,23 @@ OAGAttribute find_cached_attribute(long hash, OAGTypeID bodyType, const void *bo
     return OAGAttributeNil;
 }
 
-const void *read_cached_attribute(OAGAttribute attribute, OAGTypeID valueType) {
-    return get_value(attribute, attribute, 0, valueType, false).value;
+OAGValue read_cached_attribute(OAGAttribute attribute, OAGTypeID valueType) {
+    return get_value(attribute, attribute, 0, valueType, false);
 }
 }
 
-// GUESS: the options change nothing.
+// GUESS: the options change nothing, and the flags are those of a read of the cached attribute.
 const void * OAGGraphReadCachedAttribute(long hashValue, OAGTypeID bodyType, const void *bodyPointer, OAGTypeID valueType, OAGCachedValueOptions options, OAGAttribute attribute,
-    long (*makeIndex)(const void *context OAG_SWIFT_CONTEXT) OAG_SWIFT_CC(swift), const void *context) {
+    OAGChangedValueFlags *changedValueFlags,
+    long (*makeIndex)(const void *context OAG_SWIFT_CONTEXT, OAGGraphContextRef graphContext) OAG_SWIFT_CC(swift),
+    const void *context) {
     OAGAttributesBeginUse();
     const OAGSubgraphRef subgraph = cache_subgraph(attribute);
     OAGAttribute cached = find_cached_attribute(hashValue, bodyType, bodyPointer, valueType, subgraph);
     if (cached == OAGAttributeNil) {
         // Nothing would ever free it.
         if (subgraph == nullptr) OAG::precondition_failure("no subgraph for a cached attribute");
-        const long index = makeIndex(context);
+        const long index = makeIndex(context, OAGGraphGetGraphContext(OAGSubgraphGetGraph(subgraph)));
         // The subgraph chosen here owns it, not the rule that happens to read first.
         const void *previousSubgraph = std::exchange(updatingSubgraph, nullptr);
         cached = create_attribute(index, bodyPointer, nullptr, subgraph);
@@ -1208,19 +1210,23 @@ const void * OAGGraphReadCachedAttribute(long hashValue, OAGTypeID bodyType, con
         }
         pthread_mutex_unlock(&attributeLock);
     }
-    const void *value = read_cached_attribute(cached, valueType);
+    const OAGValue result = read_cached_attribute(cached, valueType);
+    *changedValueFlags = result.flags;
     // Its value is handed out, so it outlives this use even if its subgraph is gone.
     OAGAttributesEndUse(cached);
-    return value;
+    return result.value;
 }
 
-const void * _Nullable OAGGraphReadCachedAttributeIfExists(long hashValue, OAGTypeID bodyType, const void *bodyPointer, OAGTypeID valueType, OAGCachedValueOptions options, OAGAttribute attribute) {
+const void * _Nullable OAGGraphReadCachedAttributeIfExists(long hashValue, OAGTypeID bodyType, const void *bodyPointer, OAGTypeID valueType, OAGCachedValueOptions options, OAGAttribute attribute,
+    OAGChangedValueFlags *changedValueFlags) {
     OAGAttributesBeginUse();
     const OAGAttribute cached =
         find_cached_attribute(hashValue, bodyType, bodyPointer, valueType, cache_subgraph(attribute));
-    const void *value = cached != OAGAttributeNil ? read_cached_attribute(cached, valueType) : nullptr;
+    const OAGValue result = cached != OAGAttributeNil ? read_cached_attribute(cached, valueType)
+                                                      : OAGValue { nullptr, static_cast<OAGChangedValueFlags>(0) };
+    *changedValueFlags = result.flags;
     OAGAttributesEndUse(cached);
-    return value;
+    return result.value;
 }
 
 void OAGGraphWithUpdate(

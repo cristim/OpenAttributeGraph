@@ -161,12 +161,14 @@ _Nullable OAGSubgraphRef OAGGraphGetAttributeSubgraph2(OAGAttribute attribute) O
 OAG_EXPORT
 OAG_REFINED_FOR_SWIFT
 const void * OAGGraphReadCachedAttribute(long hashValue, OAGTypeID bodyType, const void *bodyPointer, OAGTypeID valueType, OAGCachedValueOptions options, OAGAttribute attribute,
-    long (* makeIndex)(const void * _Nullable context OAG_SWIFT_CONTEXT) OAG_SWIFT_CC(swift),
+    OAGChangedValueFlags *changedValueFlags,
+    long (* makeIndex)(const void * _Nullable context OAG_SWIFT_CONTEXT, OAGGraphContextRef graphContext) OAG_SWIFT_CC(swift),
     const void * _Nullable context);
 
 OAG_EXPORT
 OAG_REFINED_FOR_SWIFT
-const void * _Nullable OAGGraphReadCachedAttributeIfExists(long hashValue, OAGTypeID bodyType, const void *bodyPointer, OAGTypeID valueType, OAGCachedValueOptions options, OAGAttribute attribute);
+const void * _Nullable OAGGraphReadCachedAttributeIfExists(long hashValue, OAGTypeID bodyType, const void *bodyPointer, OAGTypeID valueType, OAGCachedValueOptions options, OAGAttribute attribute,
+    OAGChangedValueFlags *changedValueFlags);
 
 OAG_EXPORT
 OAG_REFINED_FOR_SWIFT

@@ -113,13 +113,15 @@ extension Rule where Self: Hashable {
         owner: AnyAttribute?
     ) -> Value? {
         withUnsafePointer(to: self) { bodyPointer in
+            var flags = OAGChangedValueFlags()
             let value = __OAGGraphReadCachedAttributeIfExists(
                 hashValue,
                 Metadata(Self.self),
                 bodyPointer,
                 Metadata(Value.self),
                 options,
-                owner ?? .nil
+                owner ?? .nil,
+                &flags
             )
             guard let value else { return nil }
             return value.assumingMemoryBound(to: Value.self).pointee
@@ -133,19 +135,18 @@ extension Rule where Self: Hashable {
         bodyPtr: UnsafeRawPointer,
         update: AttributeUpdateBlock
     ) -> UnsafePointer<Value> {
-        OAGGraphReadCachedAttribute(
+        var flags = OAGChangedValueFlags()
+        return OAGGraphReadCachedAttribute(
             hashValue,
             Metadata(Self.self),
             bodyPtr,
             Metadata(Value.self),
             options,
-            owner ?? .nil
-        ) {
+            owner ?? .nil,
+            &flags
+        ) { context in
             // Only called when no attribute exists for an equal body yet.
-            guard let context = Subgraph.currentGraphContext ?? (owner ?? .current)?.graph.graphContext else {
-                fatalError("attempting to create a cached attribute with no subgraph: \(Value.self)")
-            }
-            return Graph.typeIndex(
+            Graph.typeIndex(
                 ctx: context,
                 body: Self.self,
                 valueType: Metadata(Value.self),
@@ -165,5 +166,6 @@ private func OAGGraphReadCachedAttribute(
     _ valueType: Metadata,
     _ options: OAGCachedValueOptions,
     _ owner: AnyAttribute,
-    _ makeIndex: () -> Int
+    _ changedValueFlags: UnsafeMutablePointer<OAGChangedValueFlags>,
+    _ makeIndex: (GraphContext) -> Int
 ) -> UnsafeRawPointer
