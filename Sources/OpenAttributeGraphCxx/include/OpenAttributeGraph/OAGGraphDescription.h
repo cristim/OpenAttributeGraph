@@ -46,6 +46,18 @@ OAG_EXPORT
 OAG_REFINED_FOR_SWIFT
 void OAGGraphArchiveJSON2(char const * _Nullable name, bool exclude_values) OAG_SWIFT_NAME(OAGGraphRef.archiveJSON(name:excludeValues:));
 
+// The descriptions below are allocated with malloc; the caller frees them.
+
+// The attributes of `graph` as a DOT digraph. Zero cuts values after the default number of bytes.
+OAG_EXPORT
+OAG_REFINED_FOR_SWIFT
+char *OAGGraphCopyDotDescription(OAGGraphRef graph, bool include_values, size_t truncation_limit);
+
+// The same for `graph`, or all graphs for null, as JSON.
+OAG_EXPORT
+OAG_REFINED_FOR_SWIFT
+char *OAGGraphCopyJSONDescription(OAGGraphRef _Nullable graph, bool include_values, size_t truncation_limit);
+
 OAG_EXPORT
 OAG_REFINED_FOR_SWIFT
 _Nullable CFTypeRef OAGGraphDescription(_Nullable OAGGraphRef graph, CFDictionaryRef options) OAG_SWIFT_NAME(OAGGraphRef.description(_:options:));

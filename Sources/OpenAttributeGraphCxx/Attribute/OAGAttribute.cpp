@@ -5,6 +5,7 @@
 #include <OpenAttributeGraph/OAGAttribute.h>
 #include <OpenAttributeGraph/OAGComparison.h>
 #include <OpenAttributeGraph/OAGSubgraph.h>
+#include "AttributeSnapshot.hpp"
 #include "AttributeUse.hpp"
 #include "../Graph/OAGTree.hpp"
 #include "../Graph/Trace.hpp"
@@ -31,6 +32,7 @@ extern "C" void OAGSwiftUpdateRule(long index, void *body, OAGAttribute attribut
 extern "C" void OAGSwiftDestroyBody(long index, void *body);
 extern "C" void OAGSwiftRetainRuleType(long index);
 extern "C" void OAGSwiftReleaseRuleType(long index);
+extern "C" char *OAGSwiftCopyValueDescription(const void *type, const void *value);
 extern "C" const void *OAGSwiftMainThreadHandlerGraph();
 extern "C" void OAGSwiftRunOnMainThread(void (*function)(const void *context), const void *context);
 // Implemented with the subgraphs (OAGSubgraph.cpp).
@@ -685,6 +687,74 @@ void OAGGraphSetFlags(OAGAttribute attribute, OAGAttributeFlags flags) {
     auto *entry = findAttribute(attribute);
     if (entry != nullptr) entry->flags = static_cast<uint8_t>(flags);
     unlock_attributes();
+}
+
+namespace {
+// Called with attributeLock held.
+OAG::AttributeSnapshot snapshot_locked(const StoredAttribute *entry, const OAG::Graph *graph) {
+    OAG::AttributeSnapshot snapshot{entry->id, graph};
+    const auto *source = entry->parent != OAGAttributeNil ? resolve_locked(entry->id) : entry;
+    if (source != nullptr && source->type != nullptr) snapshot.valueType = source->type->name(false).data;
+    if (entry->bodyType != nullptr) snapshot.bodyType = entry->bodyType->name(false).data;
+    snapshot.dirty = is_stale_locked(entry);
+    snapshot.source = entry->parent;
+    return snapshot;
+}
+
+// Cuts at a character boundary, so that the result stays valid UTF-8.
+std::string truncated(const char *text, size_t limit) {
+    std::string result = text;
+    if (result.size() <= limit) return result;
+    while (limit > 0 && (static_cast<unsigned char>(result[limit]) & 0xc0) == 0x80) --limit;
+    result.resize(limit);
+    return result + "...";
+}
+}
+
+std::vector<OAG::AttributeSnapshot> OAG::attribute_snapshots(const Graph *graph, size_t valueLimit) {
+    std::vector<AttributeSnapshot> result;
+    // Copies, as describing a value runs client code.
+    std::vector<std::pair<size_t, TakenValue>> values;
+    pthread_mutex_lock(&attributeLock);
+    std::unordered_map<OAGAttribute, size_t> positions;
+    std::vector<const StoredAttribute *> entries;
+    for (const auto *entry = attributes; entry != nullptr; entry = entry->next) entries.push_back(entry);
+    // The list is newest first.
+    std::reverse(entries.begin(), entries.end());
+    for (const auto *entry : entries) {
+        const auto *resolved = resolve_locked(entry->id);
+        if (resolved == nullptr || is_invalidated_locked(entry->id)) continue;
+        if (graph != nullptr && resolved->data != graph) continue;
+        positions.emplace(entry->id, result.size());
+        result.push_back(snapshot_locked(entry, resolved->data));
+        if (valueLimit == 0 || !entry->hasValue) continue;
+        TakenValue copy{entry->type, malloc(std::max<size_t>(entry->type->getValueWitnesses()->getStride(), 1))};
+        if (copy.buffer == nullptr) OAG::precondition_failure("attribute value allocation failure");
+        entry->type->vw_initializeWithCopy(reinterpret_cast<::swift::OpaqueValue *>(copy.buffer),
+                                           reinterpret_cast<::swift::OpaqueValue *>(entry->storage));
+        values.emplace_back(result.size() - 1, copy);
+    }
+    // The inputs that a search would follow.
+    for (const auto *input : entries) {
+        for (const auto *observer = input->observers; observer != nullptr; observer = observer->next) {
+            const auto *owner = findAttribute(observer->owner);
+            const auto position = positions.find(observer->owner);
+            if (owner == nullptr || position == positions.end() || positions.count(input->id) == 0) continue;
+            if (!observer->explicitInput && !owner->updating && observer->known.update != owner->update) continue;
+            auto &inputs = result[position->second].inputs;
+            if (std::find(inputs.begin(), inputs.end(), input->id) == inputs.end()) inputs.push_back(input->id);
+        }
+    }
+    unlock_attributes();
+    const void *update = OAGGraphClearUpdate();
+    for (auto &[position, value] : values) {
+        char *text = OAGSwiftCopyValueDescription(value.type, value.buffer);
+        result[position].value = truncated(text, valueLimit);
+        free(text);
+        value.destroy();
+    }
+    OAGGraphSetUpdate(update);
+    return result;
 }
 
 // The attributes that subgraph updates, applies and dirty checks work on (see OAGSubgraph.cpp).

@@ -6,6 +6,7 @@
 #include <OpenAttributeGraph/OAGGraph.h>
 #include <OpenAttributeGraphCxx/Graph/Graph.hpp>
 #include <OpenAttributeGraphCxx/Misc/assert.hpp>
+#include "../Attribute/AttributeSnapshot.hpp"
 
 #if OAG_OBJC_FOUNDATION
 
@@ -13,12 +14,29 @@
 
 const CFStringRef OAGDescriptionFormat = CFSTR("format");
 const CFStringRef OAGDescriptionIncludeValues = CFSTR("include-values");
+// GUESS: the key strings.
+const CFStringRef OAGDescriptionTruncationLimit = CFSTR("truncation-limit");
 
 CFTypeRef OAG::Graph::description(const Graph * _Nullable graph, NSDictionary* dic) {
-    // TODO
-    // For "format": "graph/dict" - NSMutableDictionray
-    // For "format": "graph/dot" - NSMutableString
-    return NULL;
+    NSString *format = dic[(__bridge NSString *)OAGDescriptionFormat];
+    const bool includeValues = [dic[(__bridge NSString *)OAGDescriptionIncludeValues] boolValue];
+    const size_t limit = [dic[(__bridge NSString *)OAGDescriptionTruncationLimit] unsignedLongValue];
+    char *text = nullptr;
+    if ([format isEqualToString:(__bridge NSString *)OAGDescriptionFormatDictionary]) {
+        text = copy_json_description(graph, includeValues, limit);
+    } else if (graph != nullptr && [format isEqualToString:(__bridge NSString *)OAGDescriptionFormatDot]) {
+        text = copy_dot_description(graph, includeValues, limit);
+    }
+    if (text == nullptr) return NULL;
+    id result;
+    if ([format isEqualToString:(__bridge NSString *)OAGDescriptionFormatDictionary]) {
+        NSData *data = [NSData dataWithBytesNoCopy:text length:strlen(text) freeWhenDone:YES];
+        result = [NSJSONSerialization JSONObjectWithData:data options:NSJSONReadingMutableContainers error:nil];
+    } else {
+        result = [NSString stringWithUTF8String:text];
+        free(text);
+    }
+    return result != nil ? CFAutorelease((__bridge_retained CFTypeRef)result) : NULL;
 }
 
 #endif /* OAG_OBJC_FOUNDATION */

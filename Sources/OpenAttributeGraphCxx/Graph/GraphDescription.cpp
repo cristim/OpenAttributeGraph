@@ -6,6 +6,117 @@
 #include <OpenAttributeGraph/OAGGraph.h>
 #include <OpenAttributeGraphCxx/Graph/Graph.hpp>
 #include <OpenAttributeGraphCxx/Misc/assert.hpp>
+#include "../Attribute/AttributeSnapshot.hpp"
+#include <algorithm>
+#include <cstring>
+
+namespace {
+// GUESS: values are cut after this many bytes unless the options say otherwise.
+constexpr size_t default_truncation_limit = 1024;
+
+const OAG::Graph *described_graph(OAGGraphRef graph) {
+    if (graph == nullptr) return nullptr;
+    if (graph->context.isInvalid()) {
+        OAG::precondition_failure("invalidated graph");
+    }
+    return &graph->context.get_graph();
+}
+
+std::vector<OAG::AttributeSnapshot> snapshots(const OAG::Graph *graph, bool include_values, size_t limit) {
+    if (limit == 0) limit = default_truncation_limit;
+    return OAG::attribute_snapshots(graph, include_values ? limit : 0);
+}
+
+// Quotes `text` for JSON, which DOT reads too.
+void append_quoted(std::string &out, const std::string &text) {
+    out += '"';
+    for (const char character : text) {
+        const auto byte = static_cast<unsigned char>(character);
+        if (character == '"' || character == '\\') {
+            out += '\\';
+            out += character;
+        } else if (character == '\n') {
+            out += "\\n";
+        } else if (byte < 0x20) {
+            char escaped[8];
+            snprintf(escaped, sizeof(escaped), "\\u%04x", byte);
+            out += escaped;
+        } else {
+            out += character;
+        }
+    }
+    out += '"';
+}
+
+std::string number(OAGAttribute attribute) {
+    return std::to_string(static_cast<uint32_t>(attribute));
+}
+}
+
+char *OAG::copy_dot_description(const Graph *graph, bool includeValues, size_t valueLimit) {
+    std::string nodes;
+    std::string edges;
+    for (const auto &attribute : snapshots(graph, includeValues, valueLimit)) {
+        const std::string id = number(attribute.id);
+        std::string label = id + ": " + attribute.valueType;
+        if (attribute.value) label += "\n" + *attribute.value;
+        nodes += "  _" + id + " [label=";
+        append_quoted(nodes, label);
+        nodes += "];\n";
+        for (OAGAttribute input : attribute.inputs) edges += "  _" + number(input) + " -> _" + id + ";\n";
+        if (attribute.source != OAGAttributeNil) {
+            edges += "  _" + number(attribute.source) + " -> _" + id + " [style=dashed];\n";
+        }
+    }
+    return strdup(("digraph {\n" + nodes + edges + "}\n").c_str());
+}
+
+char *OAG::copy_json_description(const Graph *graph, bool includeValues, size_t valueLimit) {
+    const auto attributes = snapshots(graph, includeValues, valueLimit);
+    // GUESS: the layout. A graph without attributes is not listed.
+    std::vector<const OAG::Graph *> graphs;
+    for (const auto &attribute : attributes) {
+        if (std::find(graphs.begin(), graphs.end(), attribute.graph) == graphs.end()) graphs.push_back(attribute.graph);
+    }
+    std::string out = "{\"version\":2,\"graphs\":[";
+    for (size_t index = 0; index < graphs.size(); ++index) {
+        std::string nodes;
+        std::string edges;
+        for (const auto &attribute : attributes) {
+            if (attribute.graph != graphs[index]) continue;
+            const std::string id = number(attribute.id);
+            nodes += (nodes.empty() ? "{\"id\":" : ",{\"id\":") + id + ",\"value_type\":";
+            append_quoted(nodes, attribute.valueType);
+            if (!attribute.bodyType.empty()) {
+                nodes += ",\"type\":";
+                append_quoted(nodes, attribute.bodyType);
+            }
+            if (attribute.value) {
+                nodes += ",\"value\":";
+                append_quoted(nodes, *attribute.value);
+            }
+            if (attribute.dirty) nodes += ",\"dirty\":true";
+            if (attribute.source != OAGAttributeNil) nodes += ",\"source\":" + number(attribute.source);
+            nodes += "}";
+            for (OAGAttribute input : attribute.inputs) {
+                edges += (edges.empty() ? "{\"src\":" : ",{\"src\":") + number(input) + ",\"dst\":" + id + "}";
+            }
+        }
+        out += index == 0 ? "{" : ",{";
+        out += "\"id\":" + std::to_string(static_cast<unsigned long>(graphs[index]->id)) + ",\"nodes\":[" + nodes +
+            "],\"edges\":[" + edges + "]}";
+    }
+    out += "]}";
+    return strdup(out.c_str());
+}
+
+char *OAGGraphCopyDotDescription(OAGGraphRef graph, bool include_values, size_t truncation_limit) {
+    return OAG::copy_dot_description(described_graph(graph), include_values, truncation_limit);
+}
+
+char *OAGGraphCopyJSONDescription(OAGGraphRef graph, bool include_values, size_t truncation_limit) {
+    return OAG::copy_json_description(described_graph(graph), include_values, truncation_limit);
+}
 
 CFTypeRef OAGGraphDescription(OAGGraphRef graph, CFDictionaryRef options) {
     #if OAG_OBJC_FOUNDATION
@@ -27,9 +138,9 @@ void OAGGraphArchiveJSON(char const * _Nullable name) {
     #endif
 }
 
-void OAGGraphArchiveJSON2(char const * _Nullable name, uint8_t options) {
+void OAGGraphArchiveJSON2(char const * _Nullable name, bool exclude_values) {
     #if OAG_OBJC_FOUNDATION
-    OAG::Graph::write_to_file(nullptr, name, options);
+    OAG::Graph::write_to_file(nullptr, name, exclude_values);
     #endif
 }
 
