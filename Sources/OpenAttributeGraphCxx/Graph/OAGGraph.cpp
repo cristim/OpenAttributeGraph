@@ -219,14 +219,16 @@ bool OAGGraphBeginDeferringSubgraphInvalidation(OAGGraphRef graph) {
     if (graph->context.isInvalid()) {
         OAG::precondition_failure("invalidated graph");
     }
-    const bool was_deferring = graph->context.get_graph().deferringSubgraphInvalidation.exchange(true);
-    if (!was_deferring) OAGAttributesBeginUse();
+    const bool was_deferring = graph->context.get_graph().subgraphInvalidationDeferrals++ != 0;
+    OAGAttributesBeginUse();
     return was_deferring;
 }
 
+// Deferrals of several threads overlap, so each end releases one hold, whichever began first.
 // The graph may have been invalidated since the matching begin.
 void OAGGraphEndDeferringSubgraphInvalidation(OAGGraphRef graph, bool was_deferring) {
-    if (!was_deferring && graph->context.get_graph().deferringSubgraphInvalidation.exchange(false)) {
-        OAGAttributesEndUse(OAGAttributeNil);
-    }
+    auto &deferrals = graph->context.get_graph().subgraphInvalidationDeferrals;
+    uint32_t count = deferrals.load();
+    while (count != 0 && !deferrals.compare_exchange_weak(count, count - 1)) {}
+    if (count != 0) OAGAttributesEndUse(OAGAttributeNil);
 }

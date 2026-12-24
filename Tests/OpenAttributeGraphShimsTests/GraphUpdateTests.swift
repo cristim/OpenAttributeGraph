@@ -2,6 +2,7 @@
 //  GraphUpdateTests.swift
 //  OpenAttributeGraphShimsTests
 
+import Foundation
 import OpenAttributeGraphShims
 import Testing
 
@@ -218,6 +219,33 @@ struct GraphUpdateTests {
                 graph.withoutSubgraphInvalidation { child.invalidate() }
                 #expect(attribute.identifier.hasValue)
             }
+            #expect(!attribute.identifier.hasValue)
+        }
+    }
+
+    @Test
+    func theEndOfOneDeferralKeepsTheHoldOfAnother() {
+        withGraph { graph in
+            let child = Subgraph(graph: graph)
+            let attribute = child.apply { Attribute(value: 1) }
+            nonisolated(unsafe) let shared = graph
+            let begun = DispatchSemaphore(value: 0)
+            let finish = DispatchSemaphore(value: 0)
+            let finished = DispatchSemaphore(value: 0)
+            graph.withoutSubgraphInvalidation {
+                Thread {
+                    shared.withoutSubgraphInvalidation {
+                        begun.signal()
+                        finish.wait()
+                    }
+                    finished.signal()
+                }.start()
+                begun.wait()
+            }
+            child.invalidate()
+            #expect(attribute.identifier.hasValue)
+            finish.signal()
+            finished.wait()
             #expect(!attribute.identifier.hasValue)
         }
     }
