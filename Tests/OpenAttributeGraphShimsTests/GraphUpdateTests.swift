@@ -39,6 +39,29 @@ private struct UpdatingRule: Rule {
     }
 }
 
+private struct BackgroundRule: Rule {
+    typealias Value = Int
+
+    static var flags: Flags { [] }
+
+    let source: Attribute<Int>
+
+    var value: Int { source.value + 1 }
+}
+
+private struct InvalidatingRule: StatefulRule {
+    typealias Value = Int
+
+    let graph: Graph
+    let log: Log
+
+    mutating func updateValue() {
+        value = 1
+        graph.invalidateAllValues()
+        log.runs = hasValue ? 1 : 0
+    }
+}
+
 private struct Pair {
     var first: Int
     var second: Int
@@ -106,15 +129,18 @@ struct GraphUpdateTests {
 
     @Test
     func readsInsideAnUpdateOfARuleAreItsInputs() {
-        withGraph { _ in
+        withGraph { graph in
             let source = Attribute(value: 1)
             let rule = Attribute(PairRule(log: Log()))
             _ = rule.value
             var current: AnyAttribute?
+            var updating: UInt64 = 0
             AnyRuleContext(attribute: rule.identifier).update {
                 _ = source.value
                 current = AnyAttribute.current
+                updating = graph.counter(for: .threadUpdating)
             }
+            #expect(updating == 1)
             #expect(current == rule.identifier)
             #expect(AnyAttribute.current == nil)
             source.value = 2
@@ -203,6 +229,8 @@ struct GraphUpdateTests {
             let source = Attribute(value: 1)
             let rule = Attribute(IncrementRule(source: source))
             _ = rule.value
+            let background = Attribute(BackgroundRule(source: source))
+            graph.withMainThreadHandler({ $0() }) { _ = background.value }
             #expect(graph.mainUpdates == 0)
             source.value = 2
             graph.withMainThreadHandler({ $0() }) { _ = rule.value }
@@ -249,4 +277,45 @@ struct GraphUpdateTests {
             #expect(!attribute.identifier.hasValue)
         }
     }
+
+    @Test
+    func invalidatingAllValuesLeavesTheRunningRuleItsValue() {
+        withGraph { graph in
+            let log = Log()
+            Attribute(InvalidatingRule(graph: graph, log: log)).updateValue()
+            #expect(log.runs == 1)
+        }
+    }
+
+    @Test
+    func aSubgraphUpdateIsOneTransaction() {
+        withGraph { graph in
+            let subgraph = Subgraph(graph: graph)
+            let flags = AnyAttribute.Flags(rawValue: 1)
+            subgraph.apply {
+                let source = Attribute(value: 1)
+                for _ in 0 ..< 2 {
+                    Attribute(IncrementRule(source: source)).flags = flags
+                }
+            }
+            let before = graph.counter(for: .transactions)
+            subgraph.update(flags: flags)
+            #expect(graph.counter(for: .transactions) == before + 1)
+        }
+    }
+
+    #if os(Linux) || os(macOS)
+    @Test
+    func validatingAnotherTypeAborts() async {
+        await #expect(processExitsWith: .signal(SIGABRT)) {
+            let graph = Graph()
+            withExtendedLifetime(graph) {
+                Subgraph(graph: graph).apply {
+                    let source = Attribute(value: 1)
+                    Attribute<String>(identifier: source.identifier).validate()
+                }
+            }
+        }
+    }
+    #endif
 }
