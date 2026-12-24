@@ -54,7 +54,7 @@ struct GraphEntryPointTests {
         let subgraph = Subgraph(graph: graph)
         withExtendedLifetime((graph, subgraph)) {
             subgraph.apply {
-                @Attribute var input = 1
+                @Attribute(value: 1) var input: Int
                 let rule = Attribute(DependingRule(dependency: $input.identifier, log: Log()))
                 #expect(rule.value == 1)
                 #expect(rule.value == 1)
@@ -70,7 +70,7 @@ struct GraphEntryPointTests {
         let subgraph = Subgraph(graph: graph)
         withExtendedLifetime((graph, subgraph)) {
             subgraph.apply {
-                @Attribute var input = 1
+                @Attribute(value: 1) var input: Int
                 let rule = Attribute(HiddenReadingRule(input: $input))
                 #expect(rule.value == 1)
                 input = 2
