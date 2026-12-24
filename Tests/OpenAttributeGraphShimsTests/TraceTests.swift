@@ -220,6 +220,24 @@ struct TraceTests {
     }
 
     @Test
+    func traceRemovedByItsDestroyGraphIsNotCalledAgain() {
+        let graph = Graph()
+        let log = TraceLog()
+        var trace = recordingTrace()
+        trace.destroy_graph = { context, _ in
+            let log = TraceLog.of(context)
+            log.action?()
+            log.events.append("removed")
+        }
+        withExtendedLifetime((graph, log)) {
+            let id = graph.addTrace(&trace, context: Unmanaged.passUnretained(log).toOpaque())
+            log.action = { graph.removeTrace(traceID: id) }
+            graph.invalidate()
+            #expect(log.events == ["begin", "end", "removed"])
+        }
+    }
+
+    @Test
     func invalidationEndsTheTrace() {
         let graph = Graph()
         let log = TraceLog()

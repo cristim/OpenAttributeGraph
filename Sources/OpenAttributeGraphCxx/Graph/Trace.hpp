@@ -22,6 +22,8 @@ struct Registration {
     void *context;
     // Added with OAGGraphSetTrace.
     bool set;
+    // Its graph goes away: destroy_graph was called.
+    bool destroying = false;
 };
 
 extern std::atomic<uint32_t> registrations;

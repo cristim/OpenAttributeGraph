@@ -26,7 +26,7 @@ const OAG::Graph *traced_graph(OAGGraphRef graph) {
 }
 
 // Removes the matching registrations and tells each of them that it ended, first with destroy_graph if the graph goes
-// away. Each is removed before its calls, so one that invalidates the graph again is not told twice.
+// away. That call may remove its own trace, or invalidate the graph again, which does not repeat the call.
 template <class Predicate> void remove_traces(Predicate matches, bool graphDestroyed = false) {
     std::vector<OAGUniqueID> ids;
     {
@@ -35,23 +35,28 @@ template <class Predicate> void remove_traces(Predicate matches, bool graphDestr
             if (matches(entry)) ids.push_back(entry.id);
         }
     }
-    // One at a time: an end_trace may remove the next one, which then has to be told before its context goes.
-    for (const OAGUniqueID id : ids) {
-        std::vector<OAG::trace::Registration> removed;
-        {
-            const std::lock_guard<std::mutex> lock(traceLock);
-            for (auto it = registered.begin(); it != registered.end(); ++it) {
-                if (it->id != id) continue;
-                removed.push_back(*it);
-                registered.erase(it);
-                --OAG::trace::registrations;
-                break;
-            }
+    const auto take = [](OAGUniqueID id, bool remove) {
+        const std::lock_guard<std::mutex> lock(traceLock);
+        std::vector<OAG::trace::Registration> taken;
+        const auto it = std::find_if(registered.begin(), registered.end(),
+                                     [id](const OAG::trace::Registration &entry) { return entry.id == id; });
+        if (it == registered.end() || (!remove && it->destroying)) return taken;
+        it->destroying = true;
+        taken.push_back(*it);
+        if (remove) {
+            registered.erase(it);
+            --OAG::trace::registrations;
         }
-        OAG::trace::deliver_to(removed, [graphDestroyed](const OAG::trace::Registration &entry) {
-            if (graphDestroyed && entry.trace.destroy_graph != nullptr) {
-                entry.trace.destroy_graph(entry.context, entry.ref);
-            }
+        return taken;
+    };
+    // One at a time: a call may remove the next one, which then has to be told before its context goes.
+    for (const OAGUniqueID id : ids) {
+        if (graphDestroyed) {
+            OAG::trace::deliver_to(take(id, false), [](const OAG::trace::Registration &entry) {
+                if (entry.trace.destroy_graph != nullptr) entry.trace.destroy_graph(entry.context, entry.ref);
+            }, OAG::trace::Delivery::lifecycle);
+        }
+        OAG::trace::deliver_to(take(id, true), [](const OAG::trace::Registration &entry) {
             if (entry.trace.end_trace != nullptr) entry.trace.end_trace(entry.context, entry.ref);
         }, OAG::trace::Delivery::end);
     }
