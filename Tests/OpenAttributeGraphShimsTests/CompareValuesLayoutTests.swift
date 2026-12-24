@@ -229,7 +229,7 @@ struct CompareValuesLayoutTests {
         }
         struct Wrapper { var target: Target; var other: Int }
         func setMode(_ mode: ComparisonMode) {
-            let descriptor = Metadata(Target.self).__nominalDescriptor!
+            let descriptor = Metadata(Target.self).nominalDescriptor!
             __OAGOverrideComparisonForTypeDescriptor(UnsafeMutableRawPointer(mutating: descriptor), mode)
         }
         let a = Wrapper(target: Target(value: 1), other: 1)
