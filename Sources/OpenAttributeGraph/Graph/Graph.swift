@@ -19,13 +19,13 @@ extension Graph {
         body: _AttributeBody.Type,
         valueType: Metadata,
         flags: _AttributeType.Flags,
-        update: @escaping AttributeUpdateBlock
+        update: AttributeUpdateBlock
     ) -> Int {
         let box = GraphRuleType(
             body: body,
             valueType: valueType.rawValue,
             flags: flags,
-            update: update
+            update: update()
         )
         // Swift metadata pointers are aligned; bit zero identifies a retained rule type.
         return Int(bitPattern: Unmanaged.passRetained(box).toOpaque()) | 1
@@ -37,13 +37,13 @@ private final class GraphRuleType {
     let valueType: UnsafePointer<_Metadata>
     // The rule's type flags: `.mainThread` rules are evaluated through the graph's main thread handler.
     let flags: _AttributeType.Flags
-    let update: AttributeUpdateBlock
+    let update: (UnsafeMutableRawPointer, AnyAttribute) -> Void
 
     init(
         body: _AttributeBody.Type,
         valueType: UnsafePointer<_Metadata>,
         flags: _AttributeType.Flags,
-        update: @escaping AttributeUpdateBlock
+        update: @escaping (UnsafeMutableRawPointer, AnyAttribute) -> Void
     ) {
         self.body = body
         self.valueType = valueType
@@ -89,7 +89,7 @@ func OAGSwiftUpdateRule(_ index: Int, _ body: UnsafeMutableRawPointer, _ attribu
     guard rule.flags.contains(.mainThread),
           let handler = MainThreadHandler.current,
           handler.graph === attribute.graph else {
-        rule.update()(body, attribute)
+        rule.update(body, attribute)
         return
     }
     // The handler decides where the closure runs, possibly on another thread. The closure must see the same
@@ -104,7 +104,7 @@ func OAGSwiftUpdateRule(_ index: Int, _ body: UnsafeMutableRawPointer, _ attribu
             _ = OAGGraphExchangeUpdatingAttribute(outerAttribute, &subgraph)
             Graph.setUpdate(outerUpdate)
         }
-        rule.update()(body, attribute)
+        rule.update(body, attribute)
     }
 }
 

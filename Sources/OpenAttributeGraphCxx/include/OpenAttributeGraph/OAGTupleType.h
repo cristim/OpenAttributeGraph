@@ -24,12 +24,13 @@ typedef OAG_CLOSED_ENUM(uint32_t, OAGTupleCopyOptions) {
     OAGTupleCopyOptionsInitTake = 3
 } OAG_SWIFT_NAME(TupleType.CopyOptions);
 
-typedef struct OAG_SWIFT_NAME(UnsafeTuple) OAGUnsafeTuple {
+// No tag: Swift spells the symbols of a tagged struct differently.
+typedef struct OAG_SWIFT_NAME(UnsafeTuple) {
     OAGTupleType type;
     const void *value;
 } OAGUnsafeTuple;
 
-typedef struct OAG_SWIFT_NAME(UnsafeMutableTuple) OAGUnsafeMutableTuple {
+typedef struct OAG_SWIFT_NAME(UnsafeMutableTuple) {
     OAGTupleType type;
     void *value;
 } OAGUnsafeMutableTuple;
