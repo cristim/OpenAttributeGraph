@@ -158,6 +158,8 @@ struct StoredAttribute {
     uint64_t cancelledUpdate = 0;
     // The rule whose evaluation read this one and led to the latest evaluation.
     OAGAttribute reader = OAGAttributeNil;
+    // The body was mutated and no evaluation has run to its end since.
+    bool bodyModified = false;
 };
 
 pthread_mutex_t attributeLock = PTHREAD_MUTEX_INITIALIZER;
@@ -804,6 +806,9 @@ void OAGGraphMutateAttribute(OAGAttribute attribute,
     // The callback may access other attributes, so release the registry lock.
     pthread_mutex_unlock(&attributeLock);
     function(context, entry->body);
+    pthread_mutex_lock(&attributeLock);
+    entry->bodyModified = true;
+    pthread_mutex_unlock(&attributeLock);
     if (invalidating) {
         pthread_mutex_lock(&attributeLock);
         TakenValue taken = invalidate_value_locked(entry);
@@ -990,7 +995,8 @@ OAGValue get_value(OAGAttribute attribute, OAGAttribute readAs, OAGAttribute rec
         return {base.value != nullptr ? static_cast<const char *>(base.value) + offset : nullptr, base.flags};
     }
     const bool needsUpdate = entry != nullptr && is_stale_locked(entry);
-    const bool wasStale = needsUpdate && entry->hasValue;
+    // An initial value is not one of an earlier evaluation.
+    const bool wasStale = needsUpdate && entry->hasValue && entry->evaluated;
     if (needsUpdate) {
         entry->updating = true;
         entry->update = ++updateCount;
@@ -1031,6 +1037,7 @@ OAGValue get_value(OAGAttribute attribute, OAGAttribute readAs, OAGAttribute rec
             forget_reads_locked(entry);
         } else {
             entry->cancelledUpdate = 0;
+            entry->bodyModified = false;
         }
         pthread_mutex_unlock(&attributeLock);
     }
@@ -1170,7 +1177,7 @@ void OAGGraphSetOutputValue(const void *value, const OAGTypeID type) {
     }
 }
 
-// The other states (pending, main references, self modified) describe parts of an update that this graph does not have.
+// The other states (pending, main references) describe parts of an update that this graph does not have.
 static OAGValueState value_state_locked(OAGAttribute attribute) {
     auto *entry = findAttribute(attribute);
     OAGValueState state = OAGValueStateNone;
@@ -1187,6 +1194,7 @@ static OAGValueState value_state_locked(OAGAttribute attribute) {
         if (is_stale_locked(entry)) state |= OAGValueStateDirty;
         if (entry->updating) state |= OAGValueStateUpdating;
         if (entry->hasValue) state |= OAGValueStateValueExists;
+        if (entry->bodyModified) state |= OAGValueStateSelfModified;
         if (entry->ruleIndex != 0 && (OAGSwiftRuleFlags(entry->ruleIndex) & OAGAttributeTypeFlagsMainThread) != 0) {
             state |= OAGValueStateMainThread;
         }

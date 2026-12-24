@@ -345,7 +345,7 @@ bool OAGCompareValues(const void *lhs, const void *rhs, OAGTypeID type, OAGCompa
 
 const unsigned char *_Nullable OAGPrefetchCompareValues(OAGTypeID type_id,
                                                        OAGComparisonOptions options,
-                                                       uint32_t priority) {
+                                                       OAGComparisonPriority priority) {
     // Opaque to callers: the cached layout, built now.
     return reinterpret_cast<const unsigned char *>(layout_for(type_id, options));
 }

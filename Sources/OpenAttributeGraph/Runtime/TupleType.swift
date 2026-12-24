@@ -62,8 +62,12 @@ extension TupleType {
     }
 }
 
+public func withUnsafeTuple(of type: TupleType, count: Int, _ body: (UnsafeMutableTuple) -> Void) {
+    tupleWithBuffer(type, count: count, body)
+}
+
 @_silgen_name("OAGTupleWithBuffer")
-public func withUnsafeTuple(of type: TupleType, count: Int, _ body: (UnsafeMutableTuple) -> Void)
+private func tupleWithBuffer(_ type: TupleType, count: Int, _ body: (UnsafeMutableTuple) -> Void)
 
 // MARK: - UnsafeTuple
 

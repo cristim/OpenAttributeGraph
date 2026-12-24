@@ -92,6 +92,11 @@ extension Rule {
     public var context: RuleContext<Value> {
         RuleContext<Value>(attribute: attribute)
     }
+
+    // GUESS: the body is what OAGGraphMutateAttribute changes.
+    /// True if the body was mutated and no evaluation has run to its end since.
+    @_alwaysEmitIntoClient
+    public var bodyChanged: Bool { attribute.valueState.contains(.selfModified) }
 }
 
 // MARK: - Rule extension for Hashable Value

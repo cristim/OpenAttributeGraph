@@ -34,3 +34,14 @@ extension ComparisonOptions {
         self.init(rawValue: numericCast(mode.rawValue))
     }
 }
+
+extension OAGComparisonPriority {
+    @_alwaysEmitIntoClient
+    public static var low: OAGComparisonPriority { .init(rawValue: 0) }
+
+    @_alwaysEmitIntoClient
+    public static var `default`: OAGComparisonPriority { .init(rawValue: 1) }
+
+    @_alwaysEmitIntoClient
+    public static var high: OAGComparisonPriority { .init(rawValue: 2) }
+}

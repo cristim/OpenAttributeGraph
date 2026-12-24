@@ -201,6 +201,9 @@ public struct Attribute<Value> {
         #endif
     }
 
+    @_alwaysEmitIntoClient
+    public var subgraphOrNil: Subgraph? { identifier.subgraph2 }
+
     public var subgraph: Subgraph {
         #if os(WASI)
         fatalError("Compiler Bug")
@@ -294,6 +297,23 @@ extension Attribute {
     public init<R: StatefulRule>(_ rule: R) where R.Value == Value {
         self = withUnsafePointer(to: rule) { pointer in
             Attribute(body: pointer, value: nil, flags: R.flags) { R._update }
+        }
+    }
+
+    /// The rule still runs on the first read, with `initialValue` as its output until it stores one.
+    public init<R: Rule>(_ rule: R, initialValue: R.Value) where R.Value == Value {
+        self = withUnsafePointer(to: rule) { pointer in
+            withUnsafePointer(to: initialValue) { value in
+                Attribute(body: pointer, value: value, flags: R.flags) { R._update }
+            }
+        }
+    }
+
+    public init<R: StatefulRule>(_ rule: R, initialValue: R.Value) where R.Value == Value {
+        self = withUnsafePointer(to: rule) { pointer in
+            withUnsafePointer(to: initialValue) { value in
+                Attribute(body: pointer, value: value, flags: R.flags) { R._update }
+            }
         }
     }
 }

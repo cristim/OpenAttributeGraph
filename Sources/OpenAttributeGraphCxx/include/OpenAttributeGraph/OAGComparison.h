@@ -59,6 +59,9 @@ typedef OAG_OPTIONS(uint32_t, OAGComparisonOptions) {
     OAGComparisonOptionsTraceCompareFailed = 1ul << 31, // -1 signed int
 } OAG_SWIFT_NAME(ComparisonOptions);
 
+// GUESS: the values of the three priorities, which nothing here reads.
+typedef uint32_t OAGComparisonPriority OAG_SWIFT_STRUCT;
+
 OAG_EXPORT
 OAG_REFINED_FOR_SWIFT
 bool OAGCompareValues(const void *lhs,
@@ -70,7 +73,7 @@ OAG_EXPORT
 OAG_REFINED_FOR_SWIFT
 const unsigned char *_Nullable OAGPrefetchCompareValues(OAGTypeID type_id,
                                                        OAGComparisonOptions options,
-                                                       uint32_t priority);
+                                                       OAGComparisonPriority priority);
 
 OAG_EXPORT
 OAG_REFINED_FOR_SWIFT
