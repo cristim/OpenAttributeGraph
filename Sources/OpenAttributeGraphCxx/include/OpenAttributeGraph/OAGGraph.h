@@ -114,6 +114,24 @@ OAG_EXPORT
 OAG_REFINED_FOR_SWIFT
 bool OAGGraphHasDeadlinePassed(OAGGraphRef graph);
 
+// GUESS: the signature. `body` runs as with OAGGraphClearUpdate: what it reads is no input of the running rule.
+OAG_EXPORT
+OAG_REFINED_FOR_SWIFT
+void OAGGraphWithoutUpdate(void (*body)(const void *_Nullable context OAG_SWIFT_CONTEXT) OAG_SWIFT_CC(swift),
+                           const void *_Nullable context);
+
+// GUESS: the signature. Implemented in Swift; see Graph.withMainThreadHandler.
+OAG_EXPORT
+OAG_REFINED_FOR_SWIFT
+void OAGGraphWithMainThreadHandler(
+    OAGGraphRef graph,
+    void (*body)(const void *_Nullable context OAG_SWIFT_CONTEXT) OAG_SWIFT_CC(swift),
+    const void *_Nullable bodyContext,
+    void (*handler)(void (*work)(const void *_Nullable context OAG_SWIFT_CONTEXT) OAG_SWIFT_CC(swift),
+                    const void *_Nullable workContext,
+                    const void *_Nullable context OAG_SWIFT_CONTEXT) OAG_SWIFT_CC(swift),
+    const void *_Nullable handlerContext);
+
 #if OAG_TARGET_OS_DARWIN
 OAG_EXPORT
 OAG_REFINED_FOR_SWIFT

@@ -235,6 +235,12 @@ bool OAGGraphHasDeadlinePassed(OAGGraphRef graph) {
     return graph->context.get_graph().deadline_passed();
 }
 
+void OAGGraphWithoutUpdate(void (*body)(const void *context OAG_SWIFT_CONTEXT) OAG_SWIFT_CC(swift), const void *context) {
+    const void *update = OAGGraphClearUpdate();
+    body(context);
+    OAGGraphSetUpdate(update);
+}
+
 void OAGGraphSetNeedsUpdate(OAGGraphRef graph) {
     if (graph->context.isInvalid()) {
         OAG::precondition_failure("invalidated graph");

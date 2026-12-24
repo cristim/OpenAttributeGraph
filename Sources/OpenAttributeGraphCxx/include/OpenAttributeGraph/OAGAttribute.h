@@ -86,6 +86,10 @@ bool OAGGraphSearch(OAGAttribute attribute,
 
 OAG_EXPORT
 OAG_REFINED_FOR_SWIFT
+void OAGGraphRegisterDependency(OAGAttribute attribute);
+
+OAG_EXPORT
+OAG_REFINED_FOR_SWIFT
 const OAGAttributeInfo OAGGraphGetAttributeInfo(OAGAttribute attribute) OAG_SWIFT_NAME(getter:OAGAttribute.info(self:));
 
 OAG_EXPORT

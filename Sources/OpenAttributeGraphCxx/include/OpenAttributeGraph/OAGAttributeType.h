@@ -8,6 +8,7 @@
 #include <OpenAttributeGraph/OAGBase.h>
 #include <OpenAttributeGraph/OAGAttributeTypeFlags.h>
 #include <OpenAttributeGraph/OAGClosure.h>
+#include <OpenAttributeGraph/OAGGraph.h>
 #include <OpenAttributeGraph/OAGTypeID.h>
 
 OAG_ASSUME_NONNULL_BEGIN
@@ -38,6 +39,25 @@ typedef struct OAG_SWIFT_NAME(_AttributeType) OAGAttributeType {
         const void *witness_table;
     } body_conformance;
 } OAGAttributeType;
+
+OAG_EXTERN_C_BEGIN
+
+// GUESS: a type and a vtable that do nothing, for where one has to be given.
+OAG_EXPORT
+const OAGAttributeVTable OAGAttributeNullVTable;
+
+OAG_EXPORT
+const OAGAttributeType OAGAttributeNullType;
+
+// GUESS: the signature. `make` is called once per body type; the result is an index for OAGGraphCreateAttribute, which
+// holds a pointer and must not be cut to 32 bits.
+OAG_EXPORT
+OAG_REFINED_FOR_SWIFT
+long OAGGraphInternAttributeType(OAGGraphContextRef context, OAGTypeID body,
+                                 const OAGAttributeType *(*make)(const void *_Nullable context OAG_SWIFT_CONTEXT) OAG_SWIFT_CC(swift),
+                                 const void *_Nullable makeContext);
+
+OAG_EXTERN_C_END
 
 OAG_ASSUME_NONNULL_END
 

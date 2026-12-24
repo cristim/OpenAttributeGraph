@@ -663,17 +663,24 @@ void OAGAttributesInvalidateSubgraph(OAGSubgraphRef subgraph) {
 
 namespace {
 // Called with attributeLock held. Records what a read of `attribute` would: an input of `owner` in its source and in
-// the dependencies on the way there.
-void add_input_locked(OAGAttribute attribute, OAGAttribute owner, OAGAttribute readAs) {
+// the dependencies on the way there. With `reading` it is an input of that evaluation, else one whatever the rule reads.
+void add_input_locked(OAGAttribute attribute, OAGAttribute owner, OAGAttribute readAs, const StoredAttribute *reading) {
     auto *entry = findAttribute(attribute);
     while (entry != nullptr) {
         if (entry->storage == nullptr && entry->dependency != OAGAttributeNil) {
-            add_input_locked(entry->dependency, owner, readAs);
+            add_input_locked(entry->dependency, owner, readAs, reading);
         }
         if (entry->parent == OAGAttributeNil) break;
         entry = findAttribute(entry->parent);
     }
-    if (entry != nullptr) findOrAddObserver(entry, owner, readAs)->explicitInput = true;
+    if (entry == nullptr) return;
+    auto *observer = findOrAddObserver(entry, owner, readAs);
+    if (reading == nullptr) {
+        observer->explicitInput = true;
+        return;
+    }
+    observer->handed = reading->update;
+    observer->known.observe(entry->generation, reading->update);
 }
 }
 
@@ -683,7 +690,7 @@ void OAGGraphAddInput(OAGAttribute attribute1, OAGAttribute attribute2, OAGInput
     // The rule depends on the input even if it never reads it (an explicit input is a signal): a change of the
     // input makes the rule stale like a read dependency does.
     pthread_mutex_lock(&attributeLock);
-    if (findAttribute(attribute1) != nullptr) add_input_locked(attribute2, attribute1, attribute2);
+    if (findAttribute(attribute1) != nullptr) add_input_locked(attribute2, attribute1, attribute2, nullptr);
     pthread_mutex_unlock(&attributeLock);
 }
 
@@ -773,6 +780,7 @@ const OAGAttributeInfo OAGGraphGetAttributeInfo(OAGAttribute attribute) {
         auto *info = static_cast<OAGAttributeType *>(calloc(1, sizeof(OAGAttributeType)));
         info->self_id = reinterpret_cast<OAGTypeID>(entry->bodyType != nullptr ? entry->bodyType : entry->type);
         info->value_id = reinterpret_cast<OAGTypeID>(entry->type);
+        info->vtable = &OAGAttributeNullVTable;
         entry->typeInfo = info;
     }
     const OAGAttributeInfo info = { entry->typeInfo, entry->body != nullptr ? entry->body : entry->storage };
@@ -1132,6 +1140,17 @@ bool OAGGraphSetValue(OAGAttribute attribute, const void *value, OAGTypeID type)
 
 const OAGValue OAGGraphGetInputValue(OAGAttribute attribute, OAGAttribute inputAttribute, OAGValueOptions options, const OAGTypeID type) {
     return get_value(inputAttribute, inputAttribute, attribute, options, type, false);
+}
+
+// GUESS: the signature and meaning. The rule depends on the attribute, brought up to date, without reading its value.
+void OAGGraphRegisterDependency(OAGAttribute attribute) {
+    const OAGAttribute reader = current_reader();
+    if (reader == OAGAttributeNil || reader == attribute) return;
+    const OAG::AttributeUse use;
+    OAGGraphUpdateValue(attribute);
+    pthread_mutex_lock(&attributeLock);
+    if (auto *owner = findAttribute(reader)) add_input_locked(attribute, reader, attribute, owner);
+    pthread_mutex_unlock(&attributeLock);
 }
 
 const void * _Nullable OAGGraphGetOutputValue(OAGTypeID type) {

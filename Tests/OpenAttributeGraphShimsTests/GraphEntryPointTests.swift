@@ -1,0 +1,152 @@
+//
+//  GraphEntryPointTests.swift
+//  OpenAttributeGraphShimsTests
+
+import OpenAttributeGraphShims
+import Testing
+
+private final class Log {
+    var runs = 0
+}
+
+private struct DependingRule: StatefulRule {
+    typealias Value = Int
+
+    let dependency: AnyAttribute
+    let log: Log
+
+    mutating func updateValue() {
+        log.runs += 1
+        __OAGGraphRegisterDependency(dependency)
+        value = log.runs
+    }
+}
+
+private struct HiddenReadingRule: StatefulRule {
+    typealias Value = Int
+
+    @Attribute var input: Int
+
+    mutating func updateValue() {
+        var read = 0
+        withoutUpdate { read = input }
+        value = read
+    }
+}
+
+private final class Token {}
+
+private struct InternedRule: _AttributeBody {
+    var seed: Int
+}
+
+@MainActor
+@Suite(.enabled(if: attributeGraphVendor == .oag))
+struct GraphEntryPointTests {
+    @Test
+    func registeredDependencyMakesTheRuleStale() {
+        let graph = Graph()
+        let subgraph = Subgraph(graph: graph)
+        withExtendedLifetime((graph, subgraph)) {
+            subgraph.apply {
+                @Attribute var input = 1
+                let rule = Attribute(DependingRule(dependency: $input.identifier, log: Log()))
+                #expect(rule.value == 1)
+                #expect(rule.value == 1)
+                input = 2
+                #expect(rule.value == 2)
+            }
+        }
+    }
+
+    @Test
+    func readWithoutUpdateIsNoInput() {
+        let graph = Graph()
+        let subgraph = Subgraph(graph: graph)
+        withExtendedLifetime((graph, subgraph)) {
+            subgraph.apply {
+                @Attribute var input = 1
+                let rule = Attribute(HiddenReadingRule(input: $input))
+                #expect(rule.value == 1)
+                input = 2
+                #expect(rule.value == 1)
+            }
+        }
+    }
+
+    @Test
+    func retainedClosureKeepsItsContext() {
+        weak var weakToken: Token?
+        let storage: _OAGClosureStorage
+        do {
+            let token = Token()
+            weakToken = token
+            storage = retainClosure { _ = token }
+        }
+        #expect(weakToken != nil)
+        releaseClosure(storage)
+        #expect(weakToken == nil)
+    }
+
+    @Test
+    func mainThreadHandlerEntryPointRunsRulesThroughTheHandler() {
+        let graph = Graph()
+        let subgraph = Subgraph(graph: graph)
+        withExtendedLifetime((graph, subgraph)) {
+            subgraph.apply {
+                let rule = Attribute(DependingRule(dependency: Attribute(value: 1).identifier, log: Log()))
+                var handled = 0
+                _withMainThreadHandler(graph, { #expect(rule.value == 1) }, { work in
+                    handled += 1
+                    work()
+                })
+                #expect(handled == 1)
+            }
+        }
+    }
+
+    @Test
+    func internedTypeIsMadeOnceAndCreatesAttributes() {
+        let graph = Graph()
+        let subgraph = Subgraph(graph: graph)
+        let update: (UnsafeMutableRawPointer, AnyAttribute) -> Void = { body, _ in
+            var value = body.assumingMemoryBound(to: InternedRule.self).pointee.seed * 2
+            Graph.setOutputValue(&value)
+        }
+        let type = UnsafeMutablePointer<_AttributeType>.allocate(capacity: 1)
+        defer { type.deallocate() }
+        UnsafeMutableRawPointer(type).initializeMemory(as: UInt8.self, repeating: 0, count: MemoryLayout<_AttributeType>.stride)
+        type.pointee.value_id = Metadata(Int.self)
+        type.pointee.update = unsafeBitCast(update, to: _OAGClosureStorage.self)
+        var made = 0
+        let indices = withExtendedLifetime(update) {
+            (0 ..< 2).map { _ in
+                _internAttributeType(graph.graphContext, Metadata(InternedRule.self)) {
+                    made += 1
+                    return UnsafePointer(type)
+                }
+            }
+        }
+        #expect(made == 1)
+        #expect(indices[0] == indices[1])
+        withExtendedLifetime((graph, subgraph)) {
+            subgraph.apply {
+                let body = InternedRule(seed: 21)
+                let attribute = withUnsafePointer(to: body) { createAttribute(indices[0], $0, nil) }
+                #expect(Attribute<Int>(identifier: attribute).value == 42)
+            }
+        }
+    }
+}
+
+@_silgen_name("OAGGraphCreateAttribute")
+private func createAttribute(_ index: Int, _ body: UnsafeRawPointer, _ value: UnsafeRawPointer?) -> AnyAttribute
+
+@_silgen_name("OAGGraphWithoutUpdate")
+private func withoutUpdate(_ body: () -> Void)
+
+@_silgen_name("OAGRetainClosure")
+private func retainClosure(_ body: @escaping () -> Void) -> _OAGClosureStorage
+
+@_silgen_name("OAGReleaseClosure")
+private func releaseClosure(_ closure: _OAGClosureStorage)

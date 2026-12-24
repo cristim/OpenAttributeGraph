@@ -34,8 +34,7 @@ extension Graph {
             flags: flags,
             update: update()
         )
-        // Swift metadata pointers are aligned; bit zero identifies a retained rule type.
-        return Int(bitPattern: Unmanaged.passRetained(box).toOpaque()) | 1
+        return box.retainedIndex()
     }
 }
 
@@ -57,6 +56,57 @@ private final class GraphRuleType {
         self.flags = flags
         self.update = update
     }
+
+    // Swift metadata pointers are aligned; bit zero identifies a retained rule type.
+    func retainedIndex() -> Int {
+        Int(bitPattern: Unmanaged.passRetained(self).toOpaque()) | 1
+    }
+}
+
+private let internLock: UnsafeMutablePointer<pthread_mutex_t> = {
+    let lock = UnsafeMutablePointer<pthread_mutex_t>.allocate(capacity: 1)
+    pthread_mutex_init(lock, nil)
+    return lock
+}()
+private var internedTypes: [UnsafeRawPointer: Int] = [:]
+
+/// The C function `OAGGraphInternAttributeType`. An interned type lives as long as the process.
+@_silgen_name("OAGGraphInternAttributeType")
+public func _internAttributeType(
+    _: GraphContext,
+    _ body: Metadata,
+    _ make: () -> UnsafePointer<_AttributeType>
+) -> Int {
+    let key = UnsafeRawPointer(body.rawValue)
+    pthread_mutex_lock(internLock)
+    let known = internedTypes[key]
+    pthread_mutex_unlock(internLock)
+    if let known { return known }
+    guard let bodyType = body.type as? _AttributeBody.Type else {
+        preconditionFailure("\(body.type) is no attribute body")
+    }
+    // Not under the lock: `make` may intern other types.
+    let type = make()
+    // The storage of a closure is that of a Swift function value.
+    let update = unsafeBitCast(type.pointee.update, to: ((UnsafeMutableRawPointer, AnyAttribute) -> Void).self)
+    let box = GraphRuleType(
+        body: bodyType,
+        valueType: type.pointee.value_id.rawValue,
+        flags: type.pointee.flags,
+        update: update
+    )
+    pthread_mutex_lock(internLock)
+    defer { pthread_mutex_unlock(internLock) }
+    if let first = internedTypes[key] { return first }
+    let index = box.retainedIndex()
+    internedTypes[key] = index
+    return index
+}
+
+/// The C function `OAGGraphWithMainThreadHandler`.
+@_silgen_name("OAGGraphWithMainThreadHandler")
+public func _withMainThreadHandler(_ graph: Graph, _ body: () -> Void, _ handler: (() -> Void) -> Void) {
+    graph.withMainThreadHandler(handler, do: body)
 }
 
 private func graphRuleType(_ index: Int) -> GraphRuleType {
