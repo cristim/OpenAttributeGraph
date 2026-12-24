@@ -47,6 +47,20 @@ OAG_EXPORT
 OAG_REFINED_FOR_SWIFT
 void OAGGraphRemoveTrace(OAGGraphRef graph, OAGUniqueID trace_id) OAG_SWIFT_NAME(OAGGraphRef.removeTrace(self:traceID:));
 
+// GUESS: the signature. The same name and subsystem give the same identifier, which is never zero.
+OAG_EXPORT
+OAG_REFINED_FOR_SWIFT
+uint32_t OAGGraphRegisterNamedTraceEvent(const char *name, const char *_Nullable subsystem);
+
+// Null for an identifier that was not registered. The strings live as long as the process.
+OAG_EXPORT
+OAG_REFINED_FOR_SWIFT
+const char *_Nullable OAGGraphGetTraceEventName(uint32_t event_id);
+
+OAG_EXPORT
+OAG_REFINED_FOR_SWIFT
+const char *_Nullable OAGGraphGetTraceEventSubsystem(uint32_t event_id);
+
 OAG_EXTERN_C_END
 
 OAG_IMPLICIT_BRIDGING_DISABLED
