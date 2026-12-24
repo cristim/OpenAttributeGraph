@@ -91,6 +91,19 @@ extension AnyAttribute {
     }
 }
 
+// MARK: Hashable
+
+// Declared here for the same reason as Graph's Equatable (Graph.swift).
+extension AnyAttribute: @retroactive Hashable {
+    public static func == (lhs: AnyAttribute, rhs: AnyAttribute) -> Bool {
+        lhs.rawValue == rhs.rawValue
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(rawValue)
+    }
+}
+
 // MARK: CustomStringConvertible
 
 extension AnyAttribute: Swift.CustomStringConvertible {
