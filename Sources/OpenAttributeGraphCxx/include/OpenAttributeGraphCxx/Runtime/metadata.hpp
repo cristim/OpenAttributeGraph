@@ -12,6 +12,7 @@
 
 #include <swift/Runtime/Metadata.h>
 #include <swift/Runtime/HeapObject.h>
+#include <string>
 #include <vector>
 using namespace swift;
 
@@ -25,10 +26,12 @@ class metadata;
 
 /// A stored property, a tuple element or the payload of an enum case.
 struct field {
-    const metadata *type; // nullptr: an enum payload whose type cannot be resolved or read
-    size_t offset;
+    std::string name;
+    const metadata *type; // nullptr: the type cannot be resolved
+    size_t offset; // the tag, for an enum case
     bool indirect; // the enum payload is in a box
     bool strong;   // false for weak, unowned and unmanaged storage
+    bool readable; // false: there is no type, or the value is not stored the way the type says
 };
 
 class metadata: public Metadata {
@@ -89,12 +92,32 @@ public:
     /// False if values of this type cannot be copied, or if that cannot be told.
     bool is_copyable() const;
 
-    /// Fills `fields` for a struct or a tuple, or with the payload cases of an enum, in tag order.
-    /// Returns false for other kinds and for a layout that cannot be read.
+    /// Fills `fields` for a struct, a tuple or a class (superclasses first), or with the cases of an enum that have
+    /// a payload, in tag order. Returns false for other kinds and for a layout that cannot be listed.
     bool read_fields(std::vector<field> &fields) const;
+
+    /// For an enum: the number of cases whose payload takes space. Their tags come first.
+    size_t num_payload_cases() const;
+
+    /// True for a type imported from C, whose fields leave out bitfields and unions.
+    bool is_imported() const;
 
     void append_description(CFMutableStringRef description) const OAG_NOEXCEPT;
 }; /* OAG::swift::metadata */
+/// A copy of an enum value, projected to its payload so that the original is not modified.
+class payload_copy {
+    const field &_case;
+    alignas(16) unsigned char _inline[64];
+    size_t _alignment;
+    void *_buffer;
+
+public:
+    payload_copy(const metadata *type, const field &enum_case, const void *value);
+    ~payload_copy();
+    payload_copy(const payload_copy &) = delete;
+
+    const unsigned char *data() const { return static_cast<const unsigned char *>(_buffer); }
+};
 } /* OAG::swift */
 } /* OAG */
 

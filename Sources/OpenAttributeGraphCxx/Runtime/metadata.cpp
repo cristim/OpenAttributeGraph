@@ -8,10 +8,17 @@
 #include <OpenAttributeGraphCxx/Runtime/metadata.hpp>
 
 #include <swift/RemoteInspection/Records.h>
+#include <algorithm>
 #include <cstring>
 
 using OAG::swift::field;
 using OAG::swift::metadata;
+using OAG::swift::payload_copy;
+
+// From the standard library's mirror, which knows where the field offsets of a resilient class are.
+extern "C" OAG_SWIFT_CC(swift) intptr_t swift_reflectionMirror_recursiveCount(const Metadata *type);
+extern "C" OAG_SWIFT_CC(swift)
+intptr_t swift_reflectionMirror_recursiveChildOffset(const Metadata *type, intptr_t index);
 
 namespace {
 
@@ -32,15 +39,6 @@ size_t mangled_name_length(const char *name, const char *&literal) {
         }
     }
     return end - name;
-}
-
-// The fields of an imported C type leave out bitfields and unions.
-bool is_imported(const TargetContextDescriptor<InProcess> *context) {
-    while (context != nullptr && context->getKind() != ContextDescriptorKind::Module) {
-        context = context->Parent.get();
-    }
-    return context == nullptr ||
-        std::strcmp(static_cast<const TargetModuleContextDescriptor<InProcess> *>(context)->Name.get(), "__C") == 0;
 }
 
 // Struct fields, enum payloads and the tuples and optionals in them store a concrete metatype in no bytes, but the
@@ -93,6 +91,94 @@ bool is_copyable_value(const Descriptor *descriptor, const Metadata *type) {
     return true;
 }
 
+const TargetClassDescriptor<InProcess> *class_descriptor(const Metadata *type) {
+    return static_cast<const TargetClassDescriptor<InProcess> *>(static_cast<const metadata *>(type)->descriptor());
+}
+
+// Null for a root class and below a class that Swift did not define.
+const ClassMetadata *superclass_of(const Metadata *type) {
+    const Metadata *superclass = static_cast<const ClassMetadata *>(type)->Superclass;
+    if (superclass == nullptr || class_descriptor(superclass) == nullptr) {
+        return nullptr;
+    }
+    return static_cast<const ClassMetadata *>(superclass);
+}
+
+// Reads the type and name of a field record. `generic_args` are those of the type that declares the field.
+field read_record(const swift::reflection::FieldRecord &record, const TargetContextDescriptor<InProcess> *context,
+                  const void *const *generic_args) {
+    const Metadata *type = nullptr;
+    bool strong = true;
+    if (record.hasMangledTypeName()) {
+        const char *name = record.MangledTypeName.get();
+        const char *literal;
+        size_t length = mangled_name_length(name, literal);
+        type = swift_getTypeByMangledNameInContext(name, length, context, generic_args);
+        // Xw, Xo and Xu: weak, unowned and unmanaged storage of the named type
+        const char *end = name + length;
+        strong = !(end - literal >= 2 && end[-2] == 'X' && (end[-1] == 'w' || end[-1] == 'o' || end[-1] == 'u'));
+        // A reference to an accessor function, used for noncopyable field types, answers () when the runtime does
+        // not tell the type.
+        if (name[0] == '\x09' && type != nullptr && type->getKind() == MetadataKind::Tuple &&
+            static_cast<const TupleTypeMetadata *>(type)->NumElements == 0) {
+            type = nullptr;
+        }
+    }
+    return {record.FieldName ? record.getFieldName().data() : "", static_cast<const metadata *>(type), 0,
+            record.isIndirectCase(), strong, type != nullptr && !contains_metatype(type)};
+}
+
+// The stored properties that the class of `type` itself declares.
+void read_class_fields(const Metadata *type, std::vector<field> &fields) {
+    auto context = class_descriptor(type);
+    size_t count = context->NumFields;
+    if (count == 0) {
+        return;
+    }
+    auto records = context->Fields.get();
+    if (records == nullptr || records->getFields().size() != count) {
+        fields.push_back({"", nullptr, 0, false, true, false});
+        return;
+    }
+    auto superclass = superclass_of(type);
+    const void *const *generic_args = nullptr;
+    if (context->isGeneric()) {
+        // The generic arguments of a class start its own members, which follow those of a resilient superclass.
+        ptrdiff_t offset = !context->hasResilientSuperclass()
+            ? context->getNonResilientGenericArgumentOffset()
+            : (superclass->getClassSize() - superclass->getClassAddressPoint()) / sizeof(void *);
+        generic_args = reinterpret_cast<const void *const *>(type) + offset;
+    }
+    intptr_t first = superclass != nullptr ? swift_reflectionMirror_recursiveCount(superclass) : 0;
+    for (size_t i = 0; i < count; ++i) {
+        auto member = read_record(records->getFields()[i], context, generic_args);
+        member.offset = swift_reflectionMirror_recursiveChildOffset(type, first + i);
+        fields.push_back(std::move(member));
+    }
+}
+
+void read_tuple_fields(const TupleTypeMetadata *tuple, std::vector<field> &fields) {
+    // Each label ends with a space, and an element without one has only the space.
+    const char *labels = tuple->Labels;
+    for (size_t i = 0; i < tuple->NumElements; ++i) {
+        std::string name;
+        if (labels != nullptr) {
+            while (*labels != '\0' && *labels != ' ') {
+                name += *labels++;
+            }
+            if (*labels == ' ') {
+                ++labels;
+            }
+        }
+        if (name.empty()) {
+            name = "." + std::to_string(i);
+        }
+        auto &element = tuple->getElement(i);
+        fields.push_back(
+            {std::move(name), static_cast<const metadata *>(element.Type), element.Offset, false, true, true});
+    }
+}
+
 } // namespace
 
 bool metadata::is_copyable() const {
@@ -110,23 +196,52 @@ bool metadata::is_copyable() const {
     }
 }
 
+bool metadata::is_imported() const {
+    const TargetContextDescriptor<InProcess> *context = descriptor();
+    if (context == nullptr) {
+        return false;
+    }
+    while (context != nullptr && context->getKind() != ContextDescriptorKind::Module) {
+        context = context->Parent.get();
+    }
+    return context == nullptr ||
+        std::strcmp(static_cast<const TargetModuleContextDescriptor<InProcess> *>(context)->Name.get(), "__C") == 0;
+}
+
+size_t metadata::num_payload_cases() const {
+    return static_cast<const TargetEnumDescriptor<InProcess> *>(descriptor())->getNumPayloadCases();
+}
+
 bool metadata::read_fields(std::vector<field> &fields) const {
-    if (getKind() == MetadataKind::Tuple) {
-        auto tuple = static_cast<const TupleTypeMetadata *>(getType());
-        for (size_t i = 0; i < tuple->NumElements; ++i) {
-            auto &element = tuple->getElement(i);
-            fields.push_back({static_cast<const metadata *>(element.Type), element.Offset, false, true});
+    switch (getKind()) {
+        case MetadataKind::Tuple:
+            read_tuple_fields(static_cast<const TupleTypeMetadata *>(getType()), fields);
+            return true;
+        case MetadataKind::Class: {
+            if (descriptor() == nullptr) {
+                return false;
+            }
+            std::vector<const Metadata *> hierarchy;
+            for (const Metadata *type = getType(); type != nullptr; type = superclass_of(type)) {
+                hierarchy.push_back(type);
+            }
+            for (auto type = hierarchy.rbegin(); type != hierarchy.rend(); ++type) {
+                read_class_fields(*type, fields);
+            }
+            return true;
         }
-        return true;
+        case MetadataKind::Struct:
+        case MetadataKind::Enum:
+        case MetadataKind::Optional:
+            break;
+        default:
+            return false;
     }
 
     bool is_struct = getKind() == MetadataKind::Struct;
-    if (!is_struct && getKind() != MetadataKind::Enum && getKind() != MetadataKind::Optional) {
-        return false;
-    }
     auto context = descriptor();
     auto records = context->Fields.get();
-    if (records == nullptr || is_imported(context)) {
+    if (records == nullptr) {
         return false;
     }
 
@@ -141,8 +256,8 @@ bool metadata::read_fields(std::vector<field> &fields) const {
             return false;
         }
     } else {
-        count = static_cast<const TargetEnumDescriptor<InProcess> *>(context)->getNumPayloadCases();
-        if (records->getFields().size() < count) {
+        count = records->getFields().size();
+        if (count < num_payload_cases()) {
             return false;
         }
     }
@@ -157,27 +272,42 @@ bool metadata::read_fields(std::vector<field> &fields) const {
     }
     for (size_t i = 0; i < count; ++i) {
         auto &record = records->getFields()[i];
-        const Metadata *type = nullptr;
-        bool strong = true;
-        if (record.hasMangledTypeName()) {
-            const char *name = record.MangledTypeName.get();
-            const char *literal;
-            size_t length = mangled_name_length(name, literal);
-            type = swift_getTypeByMangledNameInContext(name, length, context, generic_args);
-            // Xw, Xo and Xu: weak, unowned and unmanaged storage of the named type
-            const char *end = name + length;
-            strong = !(end - literal >= 2 && end[-2] == 'X' && (end[-1] == 'w' || end[-1] == 'o' || end[-1] == 'u'));
+        // A case without a payload has no type. One with an empty payload has, but takes no space.
+        if (!is_struct && i >= num_payload_cases() && !record.hasMangledTypeName()) {
+            continue;
         }
-        if (type != nullptr && contains_metatype(type)) {
-            type = nullptr;
+        auto member = read_record(record, context, generic_args);
+        member.offset = is_struct ? offsets[i] : i;
+        // The bounds check is for any other type that is stored smaller than its metadata says.
+        size_t start = is_struct ? member.offset : 0;
+        if (member.readable && !member.indirect && start + member.type->vw_size() > vw_size()) {
+            member.readable = false;
         }
-        if (type == nullptr && is_struct) {
-            return false;
-        }
-        fields.push_back({static_cast<const metadata *>(type), is_struct ? offsets[i] : 0,
-                          record.isIndirectCase(), strong});
+        fields.push_back(std::move(member));
     }
     return true;
+}
+
+payload_copy::payload_copy(const metadata *type, const field &enum_case, const void *value) : _case(enum_case) {
+    size_t size = type->vw_size();
+    _alignment = std::max<size_t>(type->getValueWitnesses()->getAlignmentMask() + 1, 16);
+    _buffer = size <= sizeof(_inline) && _alignment == 16
+        ? _inline
+        : ::operator new(size, std::align_val_t(_alignment));
+    auto copy = static_cast<OpaqueValue *>(_buffer);
+    type->vw_initializeWithCopy(copy, static_cast<OpaqueValue *>(const_cast<void *>(value)));
+    type->vw_destructiveProjectEnumData(copy);
+}
+
+payload_copy::~payload_copy() {
+    if (_case.indirect) {
+        swift_release(*static_cast<HeapObject **>(_buffer));
+    } else {
+        _case.type->vw_destroy(static_cast<OpaqueValue *>(_buffer));
+    }
+    if (_buffer != _inline) {
+        ::operator delete(_buffer, std::align_val_t(_alignment));
+    }
 }
 
 void metadata::append_description(CFMutableStringRef description) const OAG_NOEXCEPT {
