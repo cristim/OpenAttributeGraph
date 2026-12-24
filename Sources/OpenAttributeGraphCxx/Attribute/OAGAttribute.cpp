@@ -95,8 +95,7 @@ struct StoredAttribute {
     // The flags set with OAGGraphSetFlags (SwiftUI marks attributes as transactional, removable, ...).
     uint8_t flags = 0;
     // The rule ran since the attribute was created or its value was last invalidated, whether or not it produced a
-    // value (a rule with an empty value type never does). Together with needsEvaluation it tells a subgraph update
-    // which flagged attributes still have to run.
+    // value. Together with needsEvaluation it tells a subgraph update which flagged attributes still have to run.
     bool evaluated = false;
     // The subgraph of the attribute was invalidated: the attribute no longer takes part in subgraph updates.
     bool subgraphInvalid = false;
