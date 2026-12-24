@@ -7,6 +7,7 @@
 
 #include <OpenAttributeGraph/OAGBase.h>
 #include <OpenAttributeGraph/OAGGraph.h>
+#include <OpenAttributeGraph/OAGTypeID.h>
 #include <OpenAttributeGraph/OAGUniqueID.h>
 
 typedef OAG_OPTIONS(uint32_t, OAGGraphTraceOptions) {
@@ -40,12 +41,61 @@ void OAGGraphStopTracing(_Nullable OAGGraphRef graph) OAG_SWIFT_NAME(OAGGraphRef
 
 OAG_EXPORT
 OAG_REFINED_FOR_SWIFT
-OAGUniqueID OAGGraphAddTrace(OAGGraphRef graph, const OAGTraceRef trace, void *_Nullable context)
+OAGUniqueID OAGGraphAddTrace(OAGGraphRef graph, const struct OAGTrace *trace, void *_Nullable context)
 OAG_SWIFT_NAME(OAGGraphRef.addTrace(self:_:context:));
 
 OAG_EXPORT
 OAG_REFINED_FOR_SWIFT
 void OAGGraphRemoveTrace(OAGGraphRef graph, OAGUniqueID trace_id) OAG_SWIFT_NAME(OAGGraphRef.removeTrace(self:traceID:));
+
+// A trace is a copy of an OAGTrace (OAGTrace.h), whose `events` is not looked at. Its callbacks run on the thread that
+// causes the event, without any lock of the graph, and what a callback itself causes is not traced. One that gets a graph
+// gets the one the trace was added to; it and a subgraph may be going away, so neither may be retained there.
+
+// GUESS: the signature. Replaces the trace set with this call, leaving those of OAGGraphAddTrace; null only removes it.
+OAG_EXPORT
+OAG_REFINED_FOR_SWIFT
+void OAGGraphSetTrace(OAGGraphRef graph, const struct OAGTrace *_Nullable trace, void *_Nullable context);
+
+// GUESS: removes the trace of OAGGraphSetTrace.
+OAG_EXPORT
+OAG_REFINED_FOR_SWIFT
+void OAGGraphResetTrace(OAGGraphRef graph);
+
+// GUESS: the signatures. Both do nothing: a trace needs no preparation and events are delivered as they happen.
+OAG_EXPORT
+OAG_REFINED_FOR_SWIFT
+void OAGGraphPrepareTrace(OAGGraphRef graph);
+
+OAG_EXPORT
+OAG_REFINED_FOR_SWIFT
+void OAGGraphSyncTracing(OAGGraphRef graph);
+
+OAG_EXPORT
+OAG_REFINED_FOR_SWIFT
+bool OAGGraphIsTracingActive(OAGGraphRef graph);
+
+// GUESS: the signature. Null: no trace is written to a file here.
+OAG_EXPORT
+OAG_REFINED_FOR_SWIFT
+CFStringRef _Nullable OAGGraphCopyTracePath(OAGGraphRef _Nullable graph);
+
+// GUESS: the signature. True if a trace would take a named event. It takes no argument so that whatever a caller
+// passes is harmless.
+OAG_EXPORT
+OAG_REFINED_FOR_SWIFT
+bool OAGGraphTraceEventEnabled(void);
+
+// GUESS: the signature, after the `custom_event` callback. `name`, `value` and `type` are only handed on.
+OAG_EXPORT
+OAG_REFINED_FOR_SWIFT
+void OAGGraphAddTraceEvent(OAGGraphRef graph, const char *name, const void *value, OAGTypeID type);
+
+// GUESS: the signature, after the `named_event` callback. The arguments after `graph` are only handed on.
+OAG_EXPORT
+OAG_REFINED_FOR_SWIFT
+void OAGGraphAddNamedTraceEvent(OAGGraphRef graph, uint32_t event_id, uint32_t arg_count, const void *_Nullable args,
+                                CFDataRef _Nullable data, uint32_t arg6);
 
 // GUESS: the signature. The same name and subsystem give the same identifier, which is never zero.
 OAG_EXPORT

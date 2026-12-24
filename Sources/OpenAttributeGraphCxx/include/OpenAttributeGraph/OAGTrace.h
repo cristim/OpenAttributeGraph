@@ -6,6 +6,7 @@
 #define OAGTrace_h
 
 #include <OpenAttributeGraph/OAGBase.h>
+#include <OpenAttributeGraph/OAGComparison.h>
 #include <OpenAttributeGraph/OAGGraph.h>
 
 OAG_ASSUME_NONNULL_BEGIN

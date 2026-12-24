@@ -4,14 +4,57 @@
 
 #include <OpenAttributeGraph/OAGGraphTracing.h>
 #include <OpenAttributeGraphCxx/Graph/Graph.hpp>
+#include <OpenAttributeGraphCxx/Misc/assert.hpp>
+#include "Trace.hpp"
 #include <deque>
 #include <mutex>
 #include <string>
 
 namespace {
 std::mutex traceLock;
+std::vector<OAG::trace::Registration> registered;
 // Never shrinks, so that the strings stay where they are.
 std::deque<std::pair<std::string, std::string>> namedEvents;
+
+const OAG::Graph *traced_graph(OAGGraphRef graph) {
+    return graph->context.isInvalid() ? nullptr : &graph->context.get_graph();
+}
+
+// Removes the matching registrations and tells each of them that it ended.
+template <class Predicate> void remove_traces(Predicate matches) {
+    std::vector<OAG::trace::Registration> removed;
+    {
+        const std::lock_guard<std::mutex> lock(traceLock);
+        for (auto it = registered.begin(); it != registered.end();) {
+            if (!matches(*it)) {
+                ++it;
+                continue;
+            }
+            removed.push_back(*it);
+            it = registered.erase(it);
+            --OAG::trace::registrations;
+        }
+    }
+    OAG::trace::deliver_to(removed, [](const OAG::trace::Registration &entry) {
+        if (entry.trace.end_trace != nullptr) entry.trace.end_trace(entry.context, entry.ref);
+    });
+}
+
+OAGUniqueID add_trace(OAGGraphRef graph, const OAGTrace *trace, void *context, bool set) {
+    if (graph->context.isInvalid()) {
+        OAG::precondition_failure("invalidated graph");
+    }
+    const OAG::trace::Registration entry{OAGMakeUniqueID(), &graph->context.get_graph(), graph, *trace, context, set};
+    {
+        const std::lock_guard<std::mutex> lock(traceLock);
+        registered.push_back(entry);
+        ++OAG::trace::registrations;
+    }
+    OAG::trace::deliver_to({entry}, [](const OAG::trace::Registration &added) {
+        if (added.trace.begin_trace != nullptr) added.trace.begin_trace(added.context, added.ref);
+    });
+    return entry.id;
+}
 
 const std::pair<std::string, std::string> *named_event(uint32_t event_id) {
     const std::lock_guard<std::mutex> lock(traceLock);
@@ -20,6 +63,29 @@ const std::pair<std::string, std::string> *named_event(uint32_t event_id) {
 }
 
 namespace OAG {
+namespace trace {
+std::atomic<uint32_t> registrations{0};
+thread_local bool delivering = false;
+
+std::vector<Registration> traces_of(const Graph *graph) {
+    const std::lock_guard<std::mutex> lock(traceLock);
+    std::vector<Registration> result;
+    for (const Registration &entry : registered) {
+        if (graph == nullptr || entry.graph == graph) result.push_back(entry);
+    }
+    return result;
+}
+
+void context_destroyed(OAGGraphRef ref) {
+    if (!active()) return;
+    const Graph *graph = traced_graph(ref);
+    deliver(graph, [ref](const Registration &entry) {
+        if (entry.ref == ref && entry.trace.destroy_graph != nullptr) entry.trace.destroy_graph(entry.context, ref);
+    });
+    remove_traces([ref](const Registration &entry) { return entry.ref == ref; });
+}
+} /* trace */
+
 void Graph::trace_assertion_failure(bool remove, const char *format, ...) OAG_NOEXCEPT {
     // TODO
 }
@@ -35,6 +101,67 @@ void OAGGraphStartTracing2(_Nullable OAGGraphRef graph, OAGGraphTraceOptions opt
 
 void OAGGraphStopTracing(_Nullable OAGGraphRef graph) {
     // TODO
+}
+
+OAGUniqueID OAGGraphAddTrace(OAGGraphRef graph, const OAGTrace *trace, void *context) {
+    return add_trace(graph, trace, context, false);
+}
+
+void OAGGraphRemoveTrace(OAGGraphRef graph, OAGUniqueID trace_id) {
+    remove_traces([trace_id](const OAG::trace::Registration &entry) { return entry.id == trace_id; });
+}
+
+void OAGGraphSetTrace(OAGGraphRef graph, const OAGTrace *trace, void *context) {
+    remove_traces([graph](const OAG::trace::Registration &entry) { return entry.set && entry.ref == graph; });
+    if (trace != nullptr) add_trace(graph, trace, context, true);
+}
+
+void OAGGraphResetTrace(OAGGraphRef graph) {
+    OAGGraphSetTrace(graph, nullptr, nullptr);
+}
+
+void OAGGraphPrepareTrace(OAGGraphRef graph) {}
+
+void OAGGraphSyncTracing(OAGGraphRef graph) {}
+
+bool OAGGraphIsTracingActive(OAGGraphRef graph) {
+    if (!OAG::trace::active()) return false;
+    const OAG::Graph *data = traced_graph(graph);
+    return data != nullptr && !OAG::trace::traces_of(data).empty();
+}
+
+CFStringRef OAGGraphCopyTracePath(OAGGraphRef graph) {
+    return nullptr;
+}
+
+bool OAGGraphTraceEventEnabled(void) {
+    bool enabled = false;
+    if (OAG::trace::active()) {
+        OAG::trace::deliver(nullptr, [&enabled](const OAG::trace::Registration &entry) {
+            enabled = enabled || (entry.trace.named_event != nullptr &&
+                (entry.trace.named_event_enabled == nullptr || entry.trace.named_event_enabled(entry.context)));
+        });
+    }
+    return enabled;
+}
+
+void OAGGraphAddTraceEvent(OAGGraphRef graph, const char *name, const void *value, OAGTypeID type) {
+    if (!OAG::trace::active()) return;
+    if (const OAG::Graph *data = traced_graph(graph)) {
+        OAG::trace::emit_graph(data, &OAGTrace::custom_event, name, value, type);
+    }
+}
+
+void OAGGraphAddNamedTraceEvent(OAGGraphRef graph, uint32_t event_id, uint32_t arg_count, const void *args,
+                                CFDataRef data, uint32_t arg6) {
+    if (!OAG::trace::active()) return;
+    const OAG::Graph *traced = traced_graph(graph);
+    if (traced == nullptr) return;
+    OAG::trace::deliver(traced, [&](const OAG::trace::Registration &entry) {
+        if (entry.trace.named_event == nullptr) return;
+        if (entry.trace.named_event_enabled != nullptr && !entry.trace.named_event_enabled(entry.context)) return;
+        entry.trace.named_event(entry.context, entry.ref, event_id, arg_count, args, data, arg6);
+    });
 }
 
 uint32_t OAGGraphRegisterNamedTraceEvent(const char *name, const char *subsystem) {

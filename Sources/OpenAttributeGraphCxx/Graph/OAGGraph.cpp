@@ -7,6 +7,7 @@
 #include <OpenAttributeGraphCxx/Misc/assert.hpp>
 #include <OpenAttributeGraphCxx/Data/ClosureFunction.hpp>
 #include "../Attribute/AttributeUse.hpp"
+#include "Trace.hpp"
 #include <new>
 #include <pthread.h>
 
@@ -46,6 +47,11 @@ namespace {
 CFRuntimeClass &graph_type_id() {
     static auto dealloc = [](const void* ptr) {
         OAGGraphRef storage = (OAGGraphRef)ptr;
+        if (storage->context.isInvalid()) {
+            return;
+        }
+        OAG::trace::context_destroyed(storage);
+        // A trace callback may have invalidated it.
         if (storage->context.isInvalid()) {
             return;
         }
@@ -127,6 +133,11 @@ void OAGGraphInvalidate(OAGGraphRef graph) {
     }
     OAGSubgraphsInvalidateContext(OAGGraphGetGraphContext(graph));
     // An observer may have invalidated the graph already.
+    if (graph->context.isInvalid()) {
+        return;
+    }
+    OAG::trace::context_destroyed(graph);
+    // So may a trace callback.
     if (graph->context.isInvalid()) {
         return;
     }
