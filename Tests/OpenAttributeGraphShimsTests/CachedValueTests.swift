@@ -63,6 +63,21 @@ struct CachedValueTests {
     }
 
     @Test
+    func aCachedValueWhoseOwnerIsGoneLivesInTheCurrentSubgraph() {
+        let graph = Graph()
+        Subgraph(graph: graph).apply {
+            let source = Attribute(value: 1)
+            let child = Subgraph(graph: graph)
+            let owner = child.apply { Attribute(value: 0) }
+            child.invalidate()
+            let rule = DoubleRule(source: source, log: Log())
+            #expect(rule.cachedValue(owner: owner.identifier) == 2)
+            #expect(rule.cachedValueIfExists(owner: nil) == 2)
+        }
+        withExtendedLifetime(graph) {}
+    }
+
+    @Test
     func aRuleThatReadsACachedValueSeesItChange() {
         let graph = Graph()
         Subgraph(graph: graph).apply {

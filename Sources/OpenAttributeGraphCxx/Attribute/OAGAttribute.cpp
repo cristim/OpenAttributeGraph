@@ -1153,12 +1153,12 @@ _Nullable OAGSubgraphRef OAGGraphGetAttributeSubgraph2(OAGAttribute attribute) {
 }
 
 namespace {
-// Reads of equal bodies share one attribute in the owner's subgraph. Without an owner it is the current one, or else
+// Reads of equal bodies share one attribute in the owner's subgraph. Without one it is the current one, or else
 // that of the rule being updated.
 OAGSubgraphRef cache_subgraph(OAGAttribute owner) {
-    if (owner != OAGAttributeNil) return OAGGraphGetAttributeSubgraph2(owner);
-    const OAGSubgraphRef current = OAGSubgraphGetCurrent();
-    return current != nullptr ? current : OAGGraphGetAttributeSubgraph2(updatingAttribute);
+    OAGSubgraphRef subgraph = owner != OAGAttributeNil ? OAGGraphGetAttributeSubgraph2(owner) : nullptr;
+    if (subgraph == nullptr) subgraph = OAGSubgraphGetCurrent();
+    return subgraph != nullptr ? subgraph : OAGGraphGetAttributeSubgraph2(updatingAttribute);
 }
 
 // Called inside an AttributeUse, which keeps the bodies while they are compared without the lock.
@@ -1193,6 +1193,8 @@ const void * OAGGraphReadCachedAttribute(long hashValue, OAGTypeID bodyType, con
     const OAGSubgraphRef subgraph = cache_subgraph(attribute);
     OAGAttribute cached = find_cached_attribute(hashValue, bodyType, bodyPointer, valueType, subgraph);
     if (cached == OAGAttributeNil) {
+        // Nothing would ever free it.
+        if (subgraph == nullptr) OAG::precondition_failure("no subgraph for a cached attribute");
         const long index = makeIndex(context);
         // The subgraph chosen here owns it, not the rule that happens to read first.
         const void *previousSubgraph = std::exchange(updatingSubgraph, nullptr);
