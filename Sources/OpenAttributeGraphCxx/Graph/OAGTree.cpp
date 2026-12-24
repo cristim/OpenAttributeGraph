@@ -46,12 +46,18 @@ struct TreeGuard {
     ~TreeGuard() { pthread_mutex_unlock(&treeLock); }
 };
 
+uintptr_t number(const void *handle) { return reinterpret_cast<uintptr_t>(handle); }
 OAGTreeElement element_handle(uintptr_t id) { return reinterpret_cast<OAGTreeElement>(id); }
 
 // The functions below are called with treeLock held.
 Element *find_element(uintptr_t id) {
     auto it = elements.find(id);
     return it != elements.end() ? &it->second : nullptr;
+}
+
+const Value *find_value(OAGTreeValue handle) {
+    auto it = values.find(number(handle));
+    return it != values.end() ? &it->second : nullptr;
 }
 
 uintptr_t open_element_locked() {
@@ -92,6 +98,12 @@ void remove_element_locked(uintptr_t id) {
     set_parent_locked(id, *element, 0);
     for (uintptr_t value : element->values) values.erase(value);
     elements.erase(id);
+}
+
+// The first item after `last`, or zero.
+uintptr_t next_after(const std::vector<uintptr_t> &items, uintptr_t last) {
+    auto it = std::upper_bound(items.begin(), items.end(), last);
+    return it != items.end() ? *it : 0;
 }
 }
 
@@ -189,4 +201,100 @@ void OAGTreeForgetAttributes(const std::unordered_set<OAGAttribute> &attributes)
         records.erase(std::remove(records.begin(), records.end(), it->first), records.end());
         it = values.erase(it);
     }
+}
+
+OAGAttribute OAGTreeElementGetValue(OAGTreeElement handle) {
+    const TreeGuard guard;
+    const Element *element = find_element(number(handle));
+    return element != nullptr ? element->value : OAGAttributeNil;
+}
+
+OAGTypeID OAGTreeElementGetType(OAGTreeElement handle) {
+    const TreeGuard guard;
+    const Element *element = find_element(number(handle));
+    return element != nullptr ? element->type : nullptr;
+}
+
+uint32_t OAGTreeElementGetFlags(OAGTreeElement handle) {
+    const TreeGuard guard;
+    const Element *element = find_element(number(handle));
+    return element != nullptr ? element->flags : 0;
+}
+
+OAGTreeElement OAGTreeElementGetParent(OAGTreeElement handle) {
+    const TreeGuard guard;
+    const Element *element = find_element(number(handle));
+    return element != nullptr ? element_handle(element->parent) : nullptr;
+}
+
+OAGTreeElementChildIterator OAGTreeElementMakeChildIterator(OAGTreeElement element) {
+    return {element, 0};
+}
+
+OAGTreeElement OAGTreeElementGetNextChild(OAGTreeElementChildIterator *iterator) {
+    const TreeGuard guard;
+    const Element *element = find_element(number(iterator->element));
+    const uintptr_t next = element != nullptr ? next_after(element->children, iterator->last) : 0;
+    if (next != 0) iterator->last = next;
+    return element_handle(next);
+}
+
+OAGTreeElement OAGTreeElementGetNextChild2(OAGTreeElementChildIterator *iterator) {
+    const TreeGuard guard;
+    const Element *element = find_element(number(iterator->element));
+    if (element == nullptr) return nullptr;
+    while (const uintptr_t next = next_after(element->children, iterator->last)) {
+        iterator->last = next;
+        if (elements.at(next).subgraph == element->subgraph) return element_handle(next);
+    }
+    return nullptr;
+}
+
+OAGTreeElementNodeIterator OAGTreeElementMakeNodeIterator(OAGTreeElement element) {
+    return {element, 0};
+}
+
+OAGAttribute OAGTreeElementGetNextNode(OAGTreeElementNodeIterator *iterator) {
+    const TreeGuard guard;
+    const Element *element = find_element(number(iterator->element));
+    const uintptr_t next = element != nullptr ? next_after(element->nodes, iterator->last) : 0;
+    if (next == 0) return OAGAttributeNil;
+    iterator->last = next;
+    return static_cast<OAGAttribute>(next);
+}
+
+OAGTreeElementValueIterator OAGTreeElementMakeValueIterator(OAGTreeElement element) {
+    return {element, 0};
+}
+
+OAGTreeValue OAGTreeElementGetNextValue(OAGTreeElementValueIterator *iterator) {
+    const TreeGuard guard;
+    const Element *element = find_element(number(iterator->element));
+    const uintptr_t next = element != nullptr ? next_after(element->values, iterator->last) : 0;
+    if (next != 0) iterator->last = next;
+    return reinterpret_cast<OAGTreeValue>(next);
+}
+
+OAGTypeID OAGTreeValueGetType(OAGTreeValue handle) {
+    const TreeGuard guard;
+    const Value *value = find_value(handle);
+    return value != nullptr ? value->type : nullptr;
+}
+
+OAGAttribute OAGTreeValueGetValue(OAGTreeValue handle) {
+    const TreeGuard guard;
+    const Value *value = find_value(handle);
+    return value != nullptr ? value->value : OAGAttributeNil;
+}
+
+const char *OAGTreeValueGetKey(OAGTreeValue handle) {
+    const TreeGuard guard;
+    const Value *value = find_value(handle);
+    return value != nullptr ? value->key.c_str() : nullptr;
+}
+
+uint32_t OAGTreeValueGetFlags(OAGTreeValue handle) {
+    const TreeGuard guard;
+    const Value *value = find_value(handle);
+    return value != nullptr ? value->flags : 0;
 }
