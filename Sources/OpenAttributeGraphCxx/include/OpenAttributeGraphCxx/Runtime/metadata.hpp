@@ -86,6 +86,9 @@ public:
         }
     }
 
+    /// False if values of this type cannot be copied, or if that cannot be told.
+    bool is_copyable() const;
+
     /// Fills `fields` for a struct or a tuple, or with the payload cases of an enum, in tag order.
     /// Returns false for other kinds and for a layout that cannot be read.
     bool read_fields(std::vector<field> &fields) const;

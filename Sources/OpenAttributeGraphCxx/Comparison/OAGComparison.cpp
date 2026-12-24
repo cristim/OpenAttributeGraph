@@ -218,7 +218,7 @@ void build(Layout &layout) {
     const metadata *type = layout.type;
     auto mode = layout.mode;
     // Reflection records a noncopyable field as (), and an enum payload cannot be copied to be projected.
-    if (!type->getValueWitnesses()->flags.isCopyable()) {
+    if (!type->is_copyable()) {
         return;
     }
     if (mode == OAGComparisonModeEquatableAlways ||
