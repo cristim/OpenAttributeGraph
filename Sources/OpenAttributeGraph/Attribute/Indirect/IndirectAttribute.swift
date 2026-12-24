@@ -20,6 +20,14 @@ public struct IndirectAttribute<Value> {
         nonmutating set { identifier.source = newValue.identifier }
     }
 
+    public var attribute: Attribute<Value> {
+        Attribute(identifier: identifier)
+    }
+
+    public func resetSource() {
+        __OAGGraphResetIndirectAttribute(identifier)
+    }
+
     public var dependency: AnyAttribute? {
         get {
             let dependency = identifier._indirectDependency

@@ -608,6 +608,10 @@ OAGAttribute OAGGraphCreateIndirectAttribute2(OAGAttribute attribute, uint64_t s
     return create_indirect_attribute(attribute, std::optional(size));
 }
 
+OAGAttribute OAGGraphCreateIndirectAttribute3(OAGAttribute attribute, uint64_t size) {
+    return create_indirect_attribute(attribute, std::optional(size));
+}
+
 OAGAttributeFlags OAGGraphGetFlags(OAGAttribute attribute) {
     const OAG::AttributeID id = OAG::AttributeID(attribute);
     id.checkIsDirect();
@@ -917,6 +921,14 @@ OAGAttribute create_attribute(long index, const void *body, const void *value, O
     pthread_mutex_unlock(&attributeLock);
     return id;
 }
+}
+
+void OAGGraphSetIndirectAttribute2(OAGAttribute attribute, OAGAttribute source) {
+    OAGGraphSetIndirectAttribute(attribute, source);
+}
+
+void OAGGraphResetIndirectAttribute(OAGAttribute attribute) {
+    OAGGraphSetIndirectAttribute(attribute, OAGAttributeNil);
 }
 
 OAGAttribute OAGGraphCreateAttribute(long index, const void *body, const void * value) {

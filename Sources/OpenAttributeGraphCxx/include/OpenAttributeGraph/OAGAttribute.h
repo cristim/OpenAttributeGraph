@@ -50,6 +50,20 @@ OAG_EXPORT
 OAG_REFINED_FOR_SWIFT
 OAGAttribute OAGGraphCreateIndirectAttribute2(OAGAttribute attribute, uint64_t size) OAG_SWIFT_NAME(OAGAttribute.createIndirect(self:size:));
 
+// GUESS: what sets this and OAGGraphSetIndirectAttribute2 apart from the older ones is unknown; they do the same.
+OAG_EXPORT
+OAG_REFINED_FOR_SWIFT
+OAGAttribute OAGGraphCreateIndirectAttribute3(OAGAttribute attribute, uint64_t size);
+
+OAG_EXPORT
+OAG_REFINED_FOR_SWIFT
+void OAGGraphSetIndirectAttribute2(OAGAttribute attribute, OAGAttribute source);
+
+// GUESS: the signature. Back to the source the indirect attribute was created with.
+OAG_EXPORT
+OAG_REFINED_FOR_SWIFT
+void OAGGraphResetIndirectAttribute(OAGAttribute attribute);
+
 OAG_EXPORT
 OAG_REFINED_FOR_SWIFT
 OAGAttributeFlags OAGGraphGetFlags(OAGAttribute attribute) OAG_SWIFT_NAME(getter:OAGAttribute.flags(self:));

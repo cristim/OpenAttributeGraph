@@ -67,6 +67,30 @@ struct IndirectAttributeTests {
     }
 
     @Test
+    func resetRestoresTheInitialSource() {
+        let graph = Graph()
+        let subgraph = Subgraph(graph: graph)
+        withExtendedLifetime((graph, subgraph)) {
+            subgraph.apply {
+                let indirect = IndirectAttribute(source: Attribute(value: 7))
+                #expect(indirect.attribute.identifier == indirect.identifier)
+                indirect.source = Attribute(value: 41)
+                #expect(indirect.attribute.value == 41)
+                indirect.resetSource()
+                #expect(indirect.attribute.value == 7)
+
+                let identifier = __OAGGraphCreateIndirectAttribute3(Attribute(value: 1).identifier, 8)
+                let other = Attribute<Int>(identifier: identifier)
+                #expect(other.value == 1)
+                __OAGGraphSetIndirectAttribute2(identifier, Attribute(value: 2).identifier)
+                #expect(other.value == 2)
+                __OAGGraphResetIndirectAttribute(identifier)
+                #expect(other.value == 1)
+            }
+        }
+    }
+
+    @Test
     func rulesThatReadItSeeTheNewSource() {
         let graph = Graph()
         Subgraph(graph: graph).apply {
