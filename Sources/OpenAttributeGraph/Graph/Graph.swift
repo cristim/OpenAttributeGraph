@@ -68,7 +68,14 @@ private let internLock: UnsafeMutablePointer<pthread_mutex_t> = {
     pthread_mutex_init(lock, nil)
     return lock
 }()
-private var internedTypes: [UnsafeRawPointer: Int] = [:]
+private var internedTypes: [GraphRuleType] = []
+private var internedIndices: [UnsafeRawPointer: Int] = [:]
+
+// An interned type is named by its position, which survives truncation to 32 bits, with bits zero and one set. A
+// retained rule type has bit one clear, as its pointer is aligned.
+private func isInterned(_ index: Int) -> Bool {
+    index & 3 == 3
+}
 
 /// The C function `OAGGraphInternAttributeType`. An interned type lives as long as the process.
 @_silgen_name("OAGGraphInternAttributeType")
@@ -79,7 +86,7 @@ public func _internAttributeType(
 ) -> Int {
     let key = UnsafeRawPointer(body.rawValue)
     pthread_mutex_lock(internLock)
-    let known = internedTypes[key]
+    let known = internedIndices[key]
     pthread_mutex_unlock(internLock)
     if let known { return known }
     guard let bodyType = body.type as? _AttributeBody.Type else {
@@ -87,21 +94,34 @@ public func _internAttributeType(
     }
     // Not under the lock: `make` may intern other types.
     let type = make()
-    // The storage of a closure is that of a Swift function value.
-    let update = unsafeBitCast(type.pointee.update, to: ((UnsafeMutableRawPointer, AnyAttribute) -> Void).self)
-    let box = GraphRuleType(
+    let update = type.pointee.update
+    let ruleType = GraphRuleType(
         body: bodyType,
         valueType: type.pointee.value_id.rawValue,
-        flags: type.pointee.flags,
-        update: update
-    )
+        flags: type.pointee.flags
+    ) { body, attribute in
+        callUpdateClosure(update.thunk, update.context, body, attribute)
+    }
     pthread_mutex_lock(internLock)
     defer { pthread_mutex_unlock(internLock) }
-    if let first = internedTypes[key] { return first }
-    let index = box.retainedIndex()
-    internedTypes[key] = index
+    if let first = internedIndices[key] { return first }
+    retainClosureContext(update.context)
+    let index = internedTypes.count << 2 | 3
+    internedTypes.append(ruleType)
+    internedIndices[key] = index
     return index
 }
+
+@_silgen_name("OAGSwiftRetainClosureContext")
+private func retainClosureContext(_ context: UnsafeRawPointer?)
+
+@_silgen_name("OAGSwiftCallUpdateClosure")
+private func callUpdateClosure(
+    _ thunk: UnsafeRawPointer,
+    _ context: UnsafeRawPointer?,
+    _ body: UnsafeMutableRawPointer,
+    _ attribute: AnyAttribute
+)
 
 /// The C function `OAGGraphWithMainThreadHandler`.
 @_silgen_name("OAGGraphWithMainThreadHandler")
@@ -110,17 +130,24 @@ public func _withMainThreadHandler(_ graph: Graph, _ body: () -> Void, _ handler
 }
 
 private func graphRuleType(_ index: Int) -> GraphRuleType {
-    Unmanaged<GraphRuleType>.fromOpaque(UnsafeRawPointer(bitPattern: index & ~1)!).takeUnretainedValue()
+    if isInterned(index) {
+        pthread_mutex_lock(internLock)
+        defer { pthread_mutex_unlock(internLock) }
+        return internedTypes[index >> 2]
+    }
+    return Unmanaged<GraphRuleType>.fromOpaque(UnsafeRawPointer(bitPattern: index & ~1)!).takeUnretainedValue()
 }
 
 // Each attribute holds a reference to its rule type, so the one `typeIndex` returns can be given up after creating.
 @_cdecl("OAGSwiftRetainRuleType")
 func OAGSwiftRetainRuleType(_ index: Int) {
+    guard !isInterned(index) else { return }
     _ = Unmanaged.passUnretained(graphRuleType(index)).retain()
 }
 
 @_cdecl("OAGSwiftReleaseRuleType")
 func OAGSwiftReleaseRuleType(_ index: Int) {
+    guard !isInterned(index) else { return }
     Unmanaged.passUnretained(graphRuleType(index)).release()
 }
 

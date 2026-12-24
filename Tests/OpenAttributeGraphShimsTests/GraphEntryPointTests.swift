@@ -34,7 +34,9 @@ private struct HiddenReadingRule: StatefulRule {
     }
 }
 
-private final class Token {}
+private final class Token {
+    let factor = 2
+}
 
 private struct InternedRule: _AttributeBody {
     var seed: Int
@@ -81,7 +83,7 @@ struct GraphEntryPointTests {
         do {
             let token = Token()
             weakToken = token
-            storage = retainClosure { _ = token }
+            storage = retainClosure { _, _ in _ = token }
         }
         #expect(weakToken != nil)
         releaseClosure(storage)
@@ -109,26 +111,32 @@ struct GraphEntryPointTests {
     func internedTypeIsMadeOnceAndCreatesAttributes() {
         let graph = Graph()
         let subgraph = Subgraph(graph: graph)
-        let update: (UnsafeMutableRawPointer, AnyAttribute) -> Void = { body, _ in
-            var value = body.assumingMemoryBound(to: InternedRule.self).pointee.seed * 2
-            Graph.setOutputValue(&value)
-        }
         let type = UnsafeMutablePointer<_AttributeType>.allocate(capacity: 1)
         defer { type.deallocate() }
         UnsafeMutableRawPointer(type).initializeMemory(as: UInt8.self, repeating: 0, count: MemoryLayout<_AttributeType>.stride)
         type.pointee.value_id = Metadata(Int.self)
-        type.pointee.update = unsafeBitCast(update, to: _OAGClosureStorage.self)
+        weak var weakToken: Token?
         var made = 0
-        let indices = withExtendedLifetime(update) {
-            (0 ..< 2).map { _ in
-                _internAttributeType(graph.graphContext, Metadata(InternedRule.self)) {
+        var indices: [Int] = []
+        do {
+            let token = Token()
+            weakToken = token
+            type.pointee.update = retainClosure { body, _ in
+                var value = body.assumingMemoryBound(to: InternedRule.self).pointee.seed * token.factor
+                Graph.setOutputValue(&value)
+            }
+            for _ in 0 ..< 2 {
+                indices.append(_internAttributeType(graph.graphContext, Metadata(InternedRule.self)) {
                     made += 1
                     return UnsafePointer(type)
-                }
+                })
             }
+            releaseClosure(type.pointee.update)
         }
+        #expect(weakToken != nil)
         #expect(made == 1)
         #expect(indices[0] == indices[1])
+        #expect(indices[0] == Int(UInt32(truncatingIfNeeded: indices[0])))
         withExtendedLifetime((graph, subgraph)) {
             subgraph.apply {
                 let body = InternedRule(seed: 21)
@@ -146,7 +154,7 @@ private func createAttribute(_ index: Int, _ body: UnsafeRawPointer, _ value: Un
 private func withoutUpdate(_ body: () -> Void)
 
 @_silgen_name("OAGRetainClosure")
-private func retainClosure(_ body: @escaping () -> Void) -> _OAGClosureStorage
+private func retainClosure(_ body: @escaping (UnsafeMutableRawPointer, AnyAttribute) -> Void) -> _OAGClosureStorage
 
 @_silgen_name("OAGReleaseClosure")
 private func releaseClosure(_ closure: _OAGClosureStorage)

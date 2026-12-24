@@ -49,8 +49,9 @@ const OAGAttributeVTable OAGAttributeNullVTable;
 OAG_EXPORT
 const OAGAttributeType OAGAttributeNullType;
 
-// GUESS: the signature. `make` is called once per body type; the result is an index for OAGGraphCreateAttribute, which
-// holds a pointer and must not be cut to 32 bits.
+// GUESS: the signature, and that `update` of the made type is a swiftcall thunk taking the body, the attribute and its
+// context. `make` is called once per body type; the result is a small index for OAGGraphCreateAttribute that fits in
+// 32 bits.
 OAG_EXPORT
 OAG_REFINED_FOR_SWIFT
 long OAGGraphInternAttributeType(OAGGraphContextRef context, OAGTypeID body,
