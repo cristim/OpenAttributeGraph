@@ -277,7 +277,8 @@ void destroy_invalidated_locked(OAGAttribute keep) {
         for (auto *entry = attributes; entry != nullptr; entry = entry->next) {
             for (auto **cursor = &entry->observers; *cursor != nullptr;) {
                 auto *observer = *cursor;
-                if (removed.count(observer->owner) == 0) {
+                // What was read through a destroyed attribute is no input any more, like a destroyed attribute itself.
+                if (removed.count(observer->owner) == 0 && removed.count(observer->readAs) == 0) {
                     cursor = &observer->next;
                     continue;
                 }
