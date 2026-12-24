@@ -352,6 +352,19 @@ void forget_reads_locked(const StoredAttribute *rule) {
     }
 }
 
+// Called with attributeLock held, after a cancelled evaluation. A rule that ran inside it and read its old value is done,
+// and reading that one alone would never ask again.
+void recall_readers_locked(const StoredAttribute *rule) {
+    for (auto *observer = rule->observers; observer != nullptr; observer = observer->next) {
+        auto *owner = findAttribute(observer->owner);
+        if (owner == nullptr || owner->updating || owner->update <= rule->update || observer->handed != owner->update) {
+            continue;
+        }
+        mark_stale_locked(owner);
+        invalidateObservers(owner);
+    }
+}
+
 // Cancels the running rule if it has a value to leave in place, and tells whether it is cancelled. One that started
 // without a value is never told: its readers would get nothing, so it has to run to its end.
 bool cancel_update(bool onlyPastDeadline) {
@@ -1039,6 +1052,7 @@ OAGValue get_value(OAGAttribute attribute, OAGAttribute readAs, OAGAttribute rec
         if (entry->cancelledUpdate == entry->update) {
             entry->needsEvaluation = true;
             forget_reads_locked(entry);
+            recall_readers_locked(entry);
         } else {
             entry->cancelledUpdate = 0;
             entry->bodyModified = false;

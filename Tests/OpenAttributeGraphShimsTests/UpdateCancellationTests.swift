@@ -80,6 +80,28 @@ private struct RelayingRule: StatefulRule {
     }
 }
 
+private final class Cycle {
+    var reader: Attribute<Int>?
+}
+
+/// Evaluates its own reader, then gives up while `log.cancels`, before it stores.
+private struct EvaluatingRule: StatefulRule {
+    typealias Value = Int
+
+    let source: Attribute<Int>
+    let cycle: Cycle
+    let log: Log
+
+    mutating func updateValue() {
+        let read = source.value
+        _ = cycle.reader?.value
+        if log.cancels {
+            __OAGGraphCancelUpdate()
+        }
+        value = read
+    }
+}
+
 @MainActor
 @Suite(.enabled(if: attributeGraphVendor == .oag))
 struct UpdateCancellationTests {
@@ -226,6 +248,33 @@ struct UpdateCancellationTests {
                 #expect(relayLog.cancelled == [false])
                 #expect(relayLog.told == [false])
                 #expect(relay.valueState.contains(.dirty))
+            }
+        }
+    }
+
+    @Test
+    func ruleThatReadACancelledRuleWhileItRanAsksAgain() {
+        let graph = Graph()
+        let subgraph = Subgraph(graph: graph)
+        withExtendedLifetime((graph, subgraph)) {
+            subgraph.apply {
+                @Attribute var input = 1
+                let log = Log()
+                let cycle = Cycle()
+                log.cancels = false
+                let rule = Attribute(EvaluatingRule(source: $input, cycle: cycle, log: log))
+                #expect(rule.value == 1)
+                let reader = Attribute(ReadingRule(source: rule, log: Log()))
+                #expect(reader.value == 1)
+                cycle.reader = reader
+
+                log.cancels = true
+                input = 2
+                #expect(rule.value == 1)
+                #expect(reader.valueState.contains(.dirty))
+
+                log.cancels = false
+                #expect(reader.value == 2)
             }
         }
     }
