@@ -141,6 +141,23 @@ private struct CycleRule: StatefulRule {
     }
 }
 
+/// Stores its source once; after that it only reads its reader, which stores for it.
+private struct StoredForRule: StatefulRule {
+    typealias Value = Int
+
+    @Attribute var source: Int
+    let readers: Readers
+
+    mutating func updateValue() {
+        let read = source
+        if hasValue {
+            for reader in readers.attributes { _ = reader.value }
+        } else {
+            value = read
+        }
+    }
+}
+
 private struct AskingRule: StatefulRule {
     typealias Value = Int
 
@@ -599,6 +616,46 @@ struct ReadRecorderTests {
             trigger.value = 2
             #expect(rule.value == 1)
             #expect(lender.value == 2)
+            #expect(rule.value == 2)
+        }
+        withExtendedLifetime(graph) {}
+    }
+
+    @Test
+    func aRuleBehindOneThatAStoreMarksIsNotMissed() {
+        let graph = Graph()
+        Subgraph(graph: graph).apply {
+            let log = Log()
+            let readers = Readers()
+            let source = Attribute(value: 1)
+            let other = Attribute(value: 1)
+            let constant = Attribute(value: 1)
+            let stored = Attribute(StoredForRule(source: source, readers: readers))
+            let lender = Attribute(BodyRule { constant.value })
+            let stale = Attribute(BodyRule { other.value })
+            let outside = Attribute(BodyRule { lender.value })
+            let rule = Attribute(BodyRule {
+                log.owner += 1
+                if log.owner == 1 { _ = lender.value + stale.value }
+                let read = AnyRuleContext(attribute: lender.identifier)[stored]
+                if log.owner == 2 {
+                    let context = AnyRuleContext(attribute: stored.identifier).unsafeCast(to: Int.self)
+                    context.update { context.value = 2 }
+                    _ = outside.value
+                }
+                return read
+            })
+            #expect(rule.value == 1)
+            #expect(outside.value == 1)
+            readers.attributes = [rule]
+
+            other.value = 2
+            source.value = 2
+            #expect(lender.value == 1)
+            // Evaluates `rule`, which takes the old value through `lender` and then stores the new one.
+            #expect(stored.value == 2)
+            #expect(log.owner == 2)
+            #expect(stale.value == 2)
             #expect(rule.value == 2)
         }
         withExtendedLifetime(graph) {}
