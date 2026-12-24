@@ -53,7 +53,7 @@ struct AttributeNameTests {
         let subgraph = Subgraph(graph: graph)
         withExtendedLifetime((graph, subgraph)) {
             subgraph.apply {
-                @Attribute var input = 1
+                @Attribute(value: 1) var input: Int
                 let log = Log()
                 let rule = Attribute(RecordingRule(source: $input, log: log), initialValue: 3)
                 #expect(rule.value == 1)
@@ -75,7 +75,7 @@ struct AttributeNameTests {
         let subgraph = Subgraph(graph: graph)
         withExtendedLifetime((graph, subgraph)) {
             subgraph.apply {
-                @Attribute var input = 1
+                @Attribute(value: 1) var input: Int
                 let log = Log()
                 let rule = Attribute(RecordingRule(source: $input, log: log))
                 #expect(rule.value == 1)

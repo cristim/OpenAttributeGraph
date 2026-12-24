@@ -165,7 +165,7 @@ struct UpdateCancellationTests {
         let subgraph = Subgraph(graph: graph)
         withExtendedLifetime((graph, subgraph)) {
             subgraph.apply {
-                @Attribute var input = 1
+                @Attribute(value: 1) var input: Int
                 let log = Log()
                 let outerLog = Log()
                 log.cancels = false
@@ -200,7 +200,7 @@ struct UpdateCancellationTests {
         let subgraph = Subgraph(graph: graph)
         withExtendedLifetime((graph, subgraph)) {
             subgraph.apply {
-                @Attribute var input = 1
+                @Attribute(value: 1) var input: Int
                 let log = Log()
                 log.cancels = false
                 let rule = Attribute(CancellingRule(source: $input, log: log))
@@ -238,7 +238,7 @@ struct UpdateCancellationTests {
         let subgraph = Subgraph(graph: graph)
         withExtendedLifetime((graph, subgraph)) {
             subgraph.apply {
-                @Attribute var input = 1
+                @Attribute(value: 1) var input: Int
                 let log = Log()
                 let rule = Attribute(CancellingRule(source: $input, log: log, onlyPastDeadline: true))
                 #expect(rule.value == 1)
@@ -266,7 +266,7 @@ struct UpdateCancellationTests {
         let subgraph = Subgraph(graph: graph)
         withExtendedLifetime((graph, subgraph)) {
             subgraph.apply {
-                @Attribute var input = 1
+                @Attribute(value: 1) var input: Int
                 let log = Log()
                 log.cancels = false
                 let rule = Attribute(CancellingRule(source: $input, log: log))
@@ -288,7 +288,7 @@ struct UpdateCancellationTests {
         let subgraph = Subgraph(graph: graph)
         withExtendedLifetime((graph, subgraph)) {
             subgraph.apply {
-                @Attribute var input = 1
+                @Attribute(value: 1) var input: Int
                 let log = Log()
                 log.cancels = false
                 let rule = Attribute(CancellingRule(source: $input, log: log))
@@ -312,7 +312,7 @@ struct UpdateCancellationTests {
         let subgraph = Subgraph(graph: graph)
         withExtendedLifetime((graph, subgraph)) {
             subgraph.apply {
-                @Attribute var input = 1
+                @Attribute(value: 1) var input: Int
                 let log = Log()
                 let cycle = Cycle()
                 log.cancels = false
@@ -365,7 +365,7 @@ struct UpdateCancellationTests {
         let subgraph = Subgraph(graph: graph)
         withExtendedLifetime((graph, subgraph)) {
             subgraph.apply {
-                @Attribute var input = 1
+                @Attribute(value: 1) var input: Int
                 let rule = Attribute(RelayingRule(source: $input, log: Log()))
                 let other = RuleContext<Int>(attribute: Attribute(value: 0))
                 #expect(rule.value == 11)
@@ -393,7 +393,7 @@ struct UpdateCancellationTests {
         let subgraph = Subgraph(graph: graph)
         withExtendedLifetime((graph, subgraph)) {
             subgraph.apply {
-                @Attribute var input = 1
+                @Attribute(value: 1) var input: Int
                 let log = Log()
                 log.cancels = false
                 let rule = Attribute(CancellingRule(source: $input, log: log))
@@ -417,7 +417,7 @@ struct UpdateCancellationTests {
         let subgraph = Subgraph(graph: graph)
         withExtendedLifetime((graph, subgraph)) {
             subgraph.apply {
-                @Attribute var trigger = 1
+                @Attribute(value: 1) var trigger: Int
                 let log = Log()
                 log.cancels = false
                 let indirect = IndirectAttribute(source: Attribute(value: 10))
@@ -446,8 +446,8 @@ struct UpdateCancellationTests {
         let subgraph = Subgraph(graph: graph)
         withExtendedLifetime((graph, subgraph)) {
             subgraph.apply {
-                @Attribute var input = 1
-                @Attribute var signal = 0
+                @Attribute(value: 1) var input: Int
+                @Attribute(value: 0) var signal: Int
                 let log = Log()
                 log.cancels = false
                 let rule = Attribute(CancellingRule(source: $input, log: log))
@@ -474,7 +474,7 @@ struct UpdateCancellationTests {
         let subgraph = Subgraph(graph: graph)
         withExtendedLifetime((graph, subgraph)) {
             subgraph.apply {
-                @Attribute var input = 1
+                @Attribute(value: 1) var input: Int
                 let log = Log()
                 let cycle = Cycle()
                 log.cancels = false
@@ -502,7 +502,7 @@ struct UpdateCancellationTests {
         let subgraph = Subgraph(graph: graph)
         withExtendedLifetime((graph, subgraph)) {
             subgraph.apply {
-                @Attribute var input = 1
+                @Attribute(value: 1) var input: Int
                 let log = Log()
                 let cycle = Cycle()
                 log.cancels = false
