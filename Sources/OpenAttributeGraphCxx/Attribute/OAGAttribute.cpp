@@ -854,9 +854,10 @@ OAGAttribute OAGGraphCreateAttribute(long index, const void *body, const void * 
 }
 
 namespace {
-// Reads `attribute` for the rule being updated and records it as its input `readAs`; nil only brings it up to date. A
+// Reads `attribute` and records it as the input `readAs` of `recorder`; a nil or destroyed recorder records nothing. A
 // weak read of a destroyed attribute gives no value; a strong one is a programming error.
-OAGValue get_value(OAGAttribute attribute, OAGAttribute readAs, OAGValueOptions options, OAGTypeID type, bool weak) {
+OAGValue get_value(OAGAttribute attribute, OAGAttribute readAs, OAGAttribute recorder, OAGValueOptions options,
+                   OAGTypeID type, bool weak) {
     pthread_mutex_lock(&attributeLock);
     auto *entry = findAttribute(attribute);
     // Identifiers are multiples of four and never reused, so an allocated one that is missing was destroyed.
@@ -879,7 +880,7 @@ OAGValue get_value(OAGAttribute attribute, OAGAttribute readAs, OAGValueOptions 
         ++attributeUses;
         inUse = true;
         pthread_mutex_unlock(&attributeLock);
-        get_value(dependency, readAs, options, dependencyType, true);
+        get_value(dependency, readAs, recorder, options, dependencyType, true);
         pthread_mutex_lock(&attributeLock);
         entry = findAttribute(attribute);
     }
@@ -889,7 +890,7 @@ OAGValue get_value(OAGAttribute attribute, OAGAttribute readAs, OAGValueOptions 
         auto *parentEntry = findAttribute(parent);
         const OAGTypeID parentType = parentEntry != nullptr ? reinterpret_cast<OAGTypeID>(parentEntry->type) : nullptr;
         pthread_mutex_unlock(&attributeLock);
-        const OAGValue base = get_value(parent, readAs, options, parentType, weak);
+        const OAGValue base = get_value(parent, readAs, recorder, options, parentType, weak);
         if (inUse) OAGAttributesEndUse(attribute);
         return {base.value != nullptr ? static_cast<const char *>(base.value) + offset : nullptr, base.flags};
     }
@@ -942,11 +943,17 @@ OAGValue get_value(OAGAttribute attribute, OAGAttribute readAs, OAGValueOptions 
          requestedType->getValueWitnesses()->getStride() <= entry->type->getValueWitnesses()->getStride());
     const void *value = compatibleType ? entry->storage : nullptr;
     OAGChangedValueFlags flags = static_cast<OAGChangedValueFlags>(0);
-    if (value != nullptr && readAs != OAGAttributeNil && updatingAttribute != attribute) {
-        if (auto *owner = findAttribute(updatingAttribute); owner != nullptr) {
-            auto *observer = findOrAddObserver(entry, updatingAttribute, readAs);
-            observer->known.observe(entry->generation, owner->update);
-            if (observer->read.observe(entry->generation, owner->update)) flags = OAGChangedValueFlagsChanged;
+    if (value != nullptr && recorder != attribute) {
+        if (auto *owner = findAttribute(recorder); owner != nullptr) {
+            auto *observer = findOrAddObserver(entry, recorder, readAs);
+            // A recorder that is not running has not seen the value: its next evaluation must still find it changed.
+            // One running on another thread counts as running here.
+            if (owner->updating || recorder == updatingAttribute) {
+                observer->known.observe(entry->generation, owner->update);
+                if (observer->read.observe(entry->generation, owner->update)) flags = OAGChangedValueFlagsChanged;
+            } else if (observer->read.generation != entry->generation) {
+                flags = OAGChangedValueFlagsChanged;
+            }
         }
     }
     pthread_mutex_unlock(&attributeLock);
@@ -955,7 +962,7 @@ OAGValue get_value(OAGAttribute attribute, OAGAttribute readAs, OAGValueOptions 
 }
 
 OAGValue OAGAttributeReadValue(OAGAttribute attribute, OAGValueOptions options, OAGTypeID type, bool weak) {
-    return get_value(attribute, attribute, options, type, weak);
+    return get_value(attribute, attribute, updatingAttribute, options, type, weak);
 }
 
 const OAGValue OAGGraphGetValue(OAGAttribute attribute, OAGValueOptions options, OAGTypeID type) {
@@ -1008,7 +1015,7 @@ bool OAGGraphSetValue(OAGAttribute attribute, const void *value, OAGTypeID type)
 }
 
 const OAGValue OAGGraphGetInputValue(OAGAttribute attribute, OAGAttribute inputAttribute, OAGValueOptions options, const OAGTypeID type) {
-    return OAGGraphGetValue(inputAttribute, options, type);
+    return get_value(inputAttribute, inputAttribute, attribute, options, type, false);
 }
 
 const void * _Nullable OAGGraphGetOutputValue(OAGTypeID type) {
@@ -1074,7 +1081,7 @@ bool OAGGraphHasValue(OAGAttribute attribute) {
 
 void OAGGraphUpdateValue(OAGAttribute attribute) {
     // A read that records no input and hands no value out.
-    get_value(attribute, OAGAttributeNil, 0, nullptr, false);
+    get_value(attribute, attribute, OAGAttributeNil, 0, nullptr, false);
 }
 
 // GUESS: nothing here can fetch a value in the background, so it is computed at once.
@@ -1181,8 +1188,10 @@ OAGAttribute find_cached_attribute(long hash, OAGTypeID bodyType, const void *bo
     return OAGAttributeNil;
 }
 
-OAGValue read_cached_attribute(OAGAttribute attribute, OAGTypeID valueType) {
-    return get_value(attribute, attribute, 0, valueType, false);
+// The input is the owner's, or without one that of the rule being updated.
+OAGValue read_cached_attribute(OAGAttribute attribute, OAGAttribute owner, OAGTypeID valueType) {
+    const OAGAttribute recorder = owner != OAGAttributeNil ? owner : updatingAttribute;
+    return get_value(attribute, attribute, recorder, 0, valueType, false);
 }
 }
 
@@ -1210,7 +1219,7 @@ const void * OAGGraphReadCachedAttribute(long hashValue, OAGTypeID bodyType, con
         }
         pthread_mutex_unlock(&attributeLock);
     }
-    const OAGValue result = read_cached_attribute(cached, valueType);
+    const OAGValue result = read_cached_attribute(cached, attribute, valueType);
     *changedValueFlags = result.flags;
     // Its value is handed out, so it outlives this use even if its subgraph is gone.
     OAGAttributesEndUse(cached);
@@ -1222,7 +1231,7 @@ const void * _Nullable OAGGraphReadCachedAttributeIfExists(long hashValue, OAGTy
     OAGAttributesBeginUse();
     const OAGAttribute cached =
         find_cached_attribute(hashValue, bodyType, bodyPointer, valueType, cache_subgraph(attribute));
-    const OAGValue result = cached != OAGAttributeNil ? read_cached_attribute(cached, valueType)
+    const OAGValue result = cached != OAGAttributeNil ? read_cached_attribute(cached, attribute, valueType)
                                                       : OAGValue { nullptr, static_cast<OAGChangedValueFlags>(0) };
     *changedValueFlags = result.flags;
     OAGAttributesEndUse(cached);
@@ -1293,7 +1302,7 @@ bool OAGGraphAnyInputsChanged(const OAGAttribute *excluded_inputs, size_t count)
     // A stale input is brought up to date first, without counting as read. That may invalidate other inputs, and may
     // move records to another source, so they are collected again afterwards.
     for (const auto &[id, type] : stale) {
-        get_value(id, OAGAttributeNil, 0, type, true);
+        get_value(id, id, OAGAttributeNil, 0, type, true);
     }
     bool changed = false;
     pthread_mutex_lock(&attributeLock);
