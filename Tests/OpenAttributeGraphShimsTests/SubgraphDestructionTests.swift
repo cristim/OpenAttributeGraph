@@ -68,10 +68,24 @@ private struct Reading: Rule {
     var value: Int { body() }
 }
 
-#if OPENATTRIBUTEGRAPH
+#if OPENATTRIBUTEGRAPH_TEST_HOOKS
 @_silgen_name("OAGAttributeObserverCountForTesting")
 private func observerCount(_ attribute: AnyAttribute) -> UInt32
 #endif
+
+// The thread drops its reference before withoutActuallyEscaping checks that none is left.
+private func runOnAnotherThread(_ run: () -> Void) {
+    withoutActuallyEscaping(run) { run in
+        var body: (() -> Void)? = run
+        let finished = DispatchSemaphore(value: 0)
+        Thread {
+            body?()
+            body = nil
+            finished.signal()
+        }.start()
+        finished.wait()
+    }
+}
 
 private struct Pair {
     var first: Int
@@ -579,14 +593,7 @@ struct SubgraphDestructionTests {
             handled += 1
             // Needs the attribute lock, so it must not be held here.
             _ = input.value
-            withoutActuallyEscaping(run) { run in
-                let finished = DispatchSemaphore(value: 0)
-                Thread {
-                    run()
-                    finished.signal()
-                }.start()
-                finished.wait()
-            }
+            runOnAnotherThread(run)
         }) {
             _ = rule.value
         }
@@ -619,24 +626,53 @@ struct SubgraphDestructionTests {
         #expect(handled == 3)
     }
 
+    @Test
+    func theUpdateBlockIsReleasedWithTheAttribute() {
+        let subgraph = makeSubgraph()
+        weak var held: Token?
+        var values: [Int] = []
+        do {
+            let token = Token(3)
+            held = token
+            let reading = Reading { token.number }
+            let attribute = subgraph.apply {
+                withUnsafePointer(to: reading) { body in
+                    Attribute<Int>(body: body, value: nil) {
+                        _ = token.number
+                        return Reading._update
+                    }
+                }
+            }
+            values.append(attribute.value)
+        }
+        #expect(values == [3])
+        #expect(held != nil)
+
+        subgraph.invalidate()
+        #expect(held == nil)
+    }
+
     #if os(Linux) || os(macOS)
     @Test
     func aStrongReadOfADestroyedAttributeAborts() async {
         await #expect(processExitsWith: .signal(SIGABRT)) {
+            // A subgraph does not keep its graph alive.
             let graph = Graph()
-            let live = Subgraph(graph: graph)
-            let doomed = Subgraph(graph: graph)
-            let gone = doomed.apply { Attribute(value: 5) }
-            let reader = live.apply { Attribute(Reading { gone.value }) }
-            _ = reader.value
-            doomed.invalidate()
-            reader.invalidateValue()
-            _ = reader.value
+            withExtendedLifetime(graph) {
+                let live = Subgraph(graph: graph)
+                let doomed = Subgraph(graph: graph)
+                let gone = doomed.apply { Attribute(value: 5) }
+                let reader = live.apply { Attribute(Reading { gone.value }) }
+                _ = reader.value
+                doomed.invalidate()
+                reader.invalidateValue()
+                _ = reader.value
+            }
         }
     }
     #endif
 
-    #if OPENATTRIBUTEGRAPH
+    #if OPENATTRIBUTEGRAPH_TEST_HOOKS
     @Test
     func aDestroyedReaderStopsObservingItsInput() {
         let live = makeSubgraph()
@@ -647,6 +683,243 @@ struct SubgraphDestructionTests {
         #expect(observerCount(source.identifier) == 1)
         doomed.invalidate()
         #expect(observerCount(source.identifier) == 0)
+    }
+    #else
+    @Test(.disabled("needs OPENATTRIBUTEGRAPH_TEST_HOOKS=1"))
+    func aDestroyedReaderStopsObservingItsInput() {}
+    #endif
+
+    // What containers do: a rule makes a child subgraph and builds in it.
+    @Test
+    func whatARuleBuildsInAnAppliedSubgraphGoesWithIt() {
+        let live = makeSubgraph()
+        let child = makeSubgraph()
+        let whole = live.apply { Attribute(value: Pair(first: 1, second: Token())) }
+        var made: [AnyWeakAttribute] = []
+        let container = live.apply {
+            Attribute(Reading {
+                child.apply {
+                    made.append(AnyWeakAttribute(whole.unsafeOffset(at: 0, as: Int.self).identifier))
+                    made.append(AnyWeakAttribute(IndirectAttribute(source: whole).identifier))
+                    made.append(AnyWeakAttribute(Attribute(value: 2).identifier))
+                }
+                return 0
+            })
+        }
+        #expect(container.value == 0)
+        #expect(made.map { $0.attribute != nil } == [true, true, true])
+
+        child.invalidate()
+        #expect(made.map { $0.attribute != nil } == [false, false, false])
+    }
+
+    @Test
+    func whatADoomedRuleBuildsInALiveSubgraphSurvivesIt() {
+        let live = makeSubgraph()
+        let doomed = makeSubgraph()
+        let whole = live.apply { Attribute(value: Pair(first: 1, second: Token())) }
+        var made: [AnyWeakAttribute] = []
+        let rule = doomed.apply {
+            Attribute(Reading {
+                live.apply {
+                    made.append(AnyWeakAttribute(whole.unsafeOffset(at: 0, as: Int.self).identifier))
+                    made.append(AnyWeakAttribute(IndirectAttribute(source: whole).identifier))
+                    made.append(AnyWeakAttribute(Attribute(value: 2).identifier))
+                }
+                return 0
+            })
+        }
+        #expect(rule.value == 0)
+
+        doomed.invalidate()
+        #expect(made.map { $0.attribute != nil } == [true, true, true])
+    }
+
+    @Test
+    func whatARuleCachesLivesAsLongAsTheRule() {
+        let live = makeSubgraph()
+        let reader = makeSubgraph()
+        let other = makeSubgraph()
+        let whole = live.apply { Attribute(value: Pair(first: 3, second: Token())) }
+        let constant = other.apply { Attribute(Reading { 1 }) }
+        var value: Attribute<Int>?
+        var inner: Attribute<Int>?
+        var part: Attribute<Int>?
+        let rule = live.apply {
+            Attribute(Reading {
+                // A nested evaluation inside an apply must leave this one as it was.
+                _ = other.apply { constant.value }
+                value = Attribute(value: 4)
+                inner = Attribute(Reading {
+                    part = whole.unsafeOffset(at: 0, as: Int.self)
+                    return 5
+                })
+                return 0
+            })
+        }
+        #expect(reader.apply { rule.value } == 0)
+        #expect(reader.apply { inner!.value } == 5)
+
+        reader.invalidate()
+        #expect(value!.value == 4)
+        #expect(inner!.value == 5)
+        #expect(part!.value == 3)
+    }
+
+    @Test(arguments: [true, false])
+    func ownershipFollowsTheRuleRunThroughAHandler(onAnotherThread: Bool) {
+        let live = makeSubgraph()
+        let other = makeSubgraph()
+        let child = makeSubgraph()
+        let whole = live.apply { Attribute(value: Pair(first: 1, second: Token())) }
+        var cached: Attribute<Int>?
+        var built: AnyWeakAttribute?
+        let rule = live.apply {
+            Attribute(Reading {
+                cached = whole.unsafeOffset(at: 0, as: Int.self)
+                built = child.apply { AnyWeakAttribute(Attribute(value: 2).identifier) }
+                return 0
+            })
+        }
+        graph.withMainThreadHandler({ run in
+            guard onAnotherThread else {
+                // The handler's own apply is not one of the rule.
+                other.apply { run() }
+                return
+            }
+            runOnAnotherThread(run)
+        }) {
+            #expect(rule.value == 0)
+        }
+        other.invalidate()
+        child.invalidate()
+        #expect(cached!.value == 1)
+        #expect(built!.attribute == nil)
+    }
+
+    // A handler may hop to a thread that is partway through another rule, which has to keep its owner afterwards.
+    @Test
+    func aRuleThatRunsAnotherRulesBodyKeepsItsOwner() {
+        let live = makeSubgraph()
+        let reader = makeSubgraph()
+        let whole = live.apply { Attribute(value: Pair(first: 1, second: Token())) }
+        let handled = live.apply { Attribute(Reading { 2 }) }
+        let posted = DispatchSemaphore(value: 0)
+        let done = DispatchSemaphore(value: 0)
+        let finished = DispatchSemaphore(value: 0)
+        var job: (() -> Void)?
+        var part: Attribute<Int>?
+        let host = live.apply {
+            Attribute(Reading {
+                posted.wait()
+                job!()
+                job = nil
+                done.signal()
+                part = whole.unsafeOffset(at: 0, as: Int.self)
+                return 0
+            })
+        }
+        Thread {
+            _ = reader.apply { host.value }
+            finished.signal()
+        }.start()
+        graph.withMainThreadHandler({ run in
+            withoutActuallyEscaping(run) { run in
+                job = run
+                posted.signal()
+                done.wait()
+            }
+        }) {
+            #expect(handled.value == 2)
+        }
+        finished.wait()
+        reader.invalidate()
+        #expect(AnyWeakAttribute(part!.identifier).attribute != nil)
+    }
+
+    @Test
+    func aHandlerThatUsesTheGraphFirstIsEnteredOnce() {
+        let live = makeSubgraph()
+        let doomed = makeSubgraph()
+        let log = Log()
+        _ = makeProbe(in: doomed, Probe(log: log))
+        var entered = 0
+        var destroysBeforeTheBody: Int?
+        graph.withMainThreadHandler({ run in
+            entered += 1
+            // Ends a use of its own. Bounded, so that a failure does not overflow the stack.
+            if entered == 1 {
+                live.forEach(flagged) { _ in }
+                destroysBeforeTheBody = log.destroys
+            }
+            run()
+        }) {
+            doomed.invalidate()
+        }
+        #expect(entered == 1)
+        #expect(destroysBeforeTheBody == 0)
+        #expect(log.destroys == 1)
+    }
+
+    @Test
+    func aHandlerThatDoesNotRunTheBodyLeavesTheRestToALaterUse() {
+        let live = makeSubgraph()
+        let doomed = makeSubgraph()
+        let log = Log()
+        _ = makeProbe(in: doomed, Probe(log: log))
+        graph.withMainThreadHandler({ _ in }) {
+            doomed.invalidate()
+        }
+        #expect(log.destroys == 0)
+        live.forEach(flagged) { _ in }
+        #expect(log.destroys == 1)
+    }
+
+    @Test
+    func anInPlaceDestructionDoesNotEnterTheHandler() {
+        let otherGraph = Graph()
+        let doomed = makeSubgraph()
+        let other = Subgraph(graph: otherGraph)
+        let log = Log()
+        _ = makeProbe(in: doomed, Probe(log: log))
+        _ = makeProbe(in: other, Probe(log: Log(), onDestroy: { doomed.invalidate() }))
+        var entered = 0
+        withExtendedLifetime(otherGraph) {
+            graph.withMainThreadHandler({ run in
+                entered += 1
+                run()
+            }) {
+                other.invalidate()
+            }
+        }
+        #expect(entered == 0)
+        #expect(log.destroys == 1)
+    }
+
+    @Test
+    func aDestroyedDependencyIsSkipped() {
+        let live = makeSubgraph()
+        let doomed = makeSubgraph()
+        let indirect = live.apply { IndirectAttribute(source: Attribute(value: 7)) }
+        indirect.dependency = doomed.apply { Attribute(value: 0).identifier }
+        doomed.invalidate()
+        #expect(indirect.value == 7)
+    }
+
+    #if os(Linux) || os(macOS)
+    @Test
+    func aStrongReadOfARuleDestroyedWithoutAValueAborts() async {
+        await #expect(processExitsWith: .signal(SIGABRT)) {
+            let graph = Graph()
+            withExtendedLifetime(graph) {
+                let doomed = Subgraph(graph: graph)
+                var newer: Attribute<Int>?
+                // The value has to be used, or nothing loads it.
+                _ = makeProbe(in: doomed, Probe(log: Log(), onDestroy: { fputs("\(newer!.value)", stderr) }))
+                newer = doomed.apply { Attribute(Reading { 1 }) }
+                doomed.invalidate()
+            }
+        }
     }
     #endif
 }
