@@ -24,6 +24,7 @@ struct AttributeSnapshot {
     bool dirty;
     // The source of an offset or indirect attribute, else OAGAttributeNil.
     OAGAttribute source;
+    bool indirect;
     std::vector<OAGAttribute> inputs;
     // Of the frames of a stack only: the rule's body type, and for each input whether it changed for the rule.
     const void *_Nullable bodyMetadata;

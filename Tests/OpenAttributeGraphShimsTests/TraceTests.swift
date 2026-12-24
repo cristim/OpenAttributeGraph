@@ -246,6 +246,31 @@ struct TraceTests {
     }
 
     @Test
+    func prepareTraceReplaysWhatExists() {
+        let graph = Graph()
+        let parent = Subgraph(graph: graph)
+        let child = Subgraph(graph: graph)
+        let log = TraceLog()
+        var trace = graphTrace()
+        withExtendedLifetime((graph, parent, child, log)) {
+            parent.addChild(child)
+            parent.apply {
+                let input = Attribute(value: 1)
+                let doubled = Attribute(TracedDoubleRule(input: input))
+                _ = doubled.value
+                let source = input.identifier.rawValue
+                let rule = doubled.identifier.rawValue
+                let id = graph.addTrace(&trace, context: Unmanaged.passUnretained(log).toOpaque())
+                log.action = { __OAGGraphPrepareTrace(graph) }
+                graph.addTraceEvent("e", value: 1)
+                graph.removeTrace(traceID: id)
+                #expect(log.events == ["begin", "custom e 1", "subgraph", "subgraph", "child", "added \(source)",
+                                       "added \(rule)", "edge \(source) \(rule)", "end"])
+            }
+        }
+    }
+
+    @Test
     func aCallbackMayReleaseAnInvalidatedSubgraph() {
         let graph = Graph()
         let parent = Subgraph(graph: graph)

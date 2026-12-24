@@ -27,6 +27,9 @@ OAG_IMPLICIT_BRIDGING_ENABLED
 
 OAG_EXTERN_C_BEGIN
 
+// Open gap: no trace is written to a file. OAGGraphStartTracing, OAGGraphStartTracing2, OAGGraphStopTracing and
+// OAGGraphSyncTracing do nothing, and OAGGraphCopyTracePath returns null.
+
 OAG_EXPORT
 OAG_REFINED_FOR_SWIFT
 void OAGGraphStartTracing(_Nullable OAGGraphRef graph, OAGGraphTraceOptions options) OAG_SWIFT_NAME(OAGGraphRef.startTracing(_:options:));
@@ -65,7 +68,8 @@ OAG_EXPORT
 OAG_REFINED_FOR_SWIFT
 void OAGGraphResetTrace(OAGGraphRef graph);
 
-// GUESS: the signatures. Both do nothing: a trace needs no preparation and events are delivered as they happen.
+// GUESS: the signature and meaning. The graph's traces are told of the subgraphs, attributes and edges there already,
+// through the callbacks of their creation. It does nothing inside one of the calls it makes itself.
 OAG_EXPORT
 OAG_REFINED_FOR_SWIFT
 void OAGGraphPrepareTrace(OAGGraphRef graph);
@@ -78,7 +82,7 @@ OAG_EXPORT
 OAG_REFINED_FOR_SWIFT
 bool OAGGraphIsTracingActive(OAGGraphRef graph);
 
-// GUESS: the signature. Null: no trace is written to a file here.
+// GUESS: the signature.
 OAG_EXPORT
 OAG_REFINED_FOR_SWIFT
 CFStringRef _Nullable OAGGraphCopyTracePath(OAGGraphRef _Nullable graph);

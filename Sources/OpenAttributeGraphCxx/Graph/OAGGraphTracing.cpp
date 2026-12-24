@@ -6,6 +6,7 @@
 #include <OpenAttributeGraphCxx/Graph/Graph.hpp>
 #include <OpenAttributeGraphCxx/Misc/assert.hpp>
 #include "Trace.hpp"
+#include "../Attribute/AttributeSnapshot.hpp"
 #include <algorithm>
 #include <deque>
 #include <mutex>
@@ -63,6 +64,16 @@ OAGUniqueID add_trace(OAGGraphRef graph, const OAGTrace *trace, void *context, b
         if (added.trace.begin_trace != nullptr) added.trace.begin_trace(added.context, added.ref);
     }, OAG::trace::Delivery::lifecycle);
     return entry.id;
+}
+
+thread_local bool replaying = false;
+
+// Like emit, but also inside a callback: begin_trace may ask for the replay.
+template <class... Parameters, class... Arguments>
+void replay(const OAG::Graph *graph, void (*OAGTrace::*callback)(void *, Parameters...), Arguments... arguments) {
+    OAG::trace::deliver_to(OAG::trace::traces_of(graph), [&](const OAG::trace::Registration &entry) {
+        if (auto function = entry.trace.*callback) function(entry.context, arguments...);
+    }, OAG::trace::Delivery::lifecycle);
 }
 
 const std::pair<std::string, std::string> *named_event(uint32_t event_id) {
@@ -140,7 +151,22 @@ void OAGGraphResetTrace(OAGGraphRef graph) {
     OAGGraphSetTrace(graph, nullptr, nullptr);
 }
 
-void OAGGraphPrepareTrace(OAGGraphRef graph) {}
+void OAGGraphPrepareTrace(OAGGraphRef graph) {
+    // A callback of the replay that asked for another one would never end.
+    if (!OAG::trace::active() || replaying) return;
+    const OAG::Graph *data = traced_graph(graph);
+    if (data == nullptr) return;
+    replaying = true;
+    OAG::trace::replay_subgraphs(data);
+    const auto attributes = OAG::attribute_snapshots(data, 0);
+    for (const auto &attribute : attributes) {
+        replay(data, attribute.indirect ? &OAGTrace::added_indirect_attribute : &OAGTrace::added_attribute, attribute.id);
+    }
+    for (const auto &attribute : attributes) {
+        for (OAGAttribute input : attribute.inputs) replay(data, &OAGTrace::add_edge, attribute.id, input, 0u);
+    }
+    replaying = false;
+}
 
 void OAGGraphSyncTracing(OAGGraphRef graph) {}
 

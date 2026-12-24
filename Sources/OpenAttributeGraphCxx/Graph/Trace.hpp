@@ -34,6 +34,8 @@ inline bool active() {
 
 // The traces of `graph`, or all of them for null.
 std::vector<Registration> traces_of(const Graph *graph);
+// Tells the traces of the graph of its subgraphs and their children, as if they were created now.
+void replay_subgraphs(const Graph *graph);
 // Tells the traces added to this graph object that it goes away, and removes them.
 void context_destroyed(OAGGraphRef ref);
 

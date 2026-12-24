@@ -231,6 +231,32 @@ CFRuntimeClass &subgraph_type_id() {
 }
 }
 
+void OAG::trace::replay_subgraphs(const Graph *graph) {
+    std::vector<OAGSubgraphRef> subgraphs;
+    std::vector<std::pair<OAGSubgraphRef, OAGSubgraphRef>> children;
+    pthread_mutex_lock(&linksLock);
+    for (const auto &[subgraph, link] : links) {
+        if (link.invalid || link.graph != graph) continue;
+        subgraphs.push_back(subgraph);
+        for (OAGSubgraphRef child : link.children) children.emplace_back(subgraph, child);
+    }
+    pthread_mutex_unlock(&linksLock);
+    for (OAGSubgraphRef subgraph : subgraphs) {
+        deliver_to(traces_of(graph), [subgraph](const Registration &entry) {
+            if (entry.trace.created_subgraph != nullptr && is_listed(subgraph)) {
+                entry.trace.created_subgraph(entry.context, subgraph);
+            }
+        }, Delivery::lifecycle);
+    }
+    for (const auto &[parent, child] : children) {
+        deliver_to(traces_of(graph), [parent = parent, child = child](const Registration &entry) {
+            if (entry.trace.add_child_subgraph != nullptr && is_listed(parent) && is_listed(child)) {
+                entry.trace.add_child_subgraph(entry.context, parent, child);
+            }
+        }, Delivery::lifecycle);
+    }
+}
+
 // The subgraphs of a graph context leave with it.
 void OAGSubgraphsInvalidateContext(OAGGraphContextRef context) {
     std::vector<OAGSubgraphRef> roots;

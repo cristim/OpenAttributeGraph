@@ -698,6 +698,7 @@ OAG::AttributeSnapshot snapshot_locked(const StoredAttribute *entry, const OAG::
     if (entry->bodyType != nullptr) snapshot.bodyType = entry->bodyType->name(false).data;
     snapshot.dirty = is_stale_locked(entry);
     snapshot.source = entry->parent;
+    snapshot.indirect = entry->defaultSource != OAGAttributeNil;
     return snapshot;
 }
 
