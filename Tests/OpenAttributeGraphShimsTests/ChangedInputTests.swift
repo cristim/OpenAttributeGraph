@@ -64,7 +64,7 @@ private struct AnyInputRule: StatefulRule {
 
     mutating func updateValue() {
         log.anyChanged.append(Graph.anyInputsChanged(excluding: [excluded.identifier, trigger.identifier]))
-        value = included.value + excluded.value + trigger.value
+        value = trigger.value + excluded.value + included.value
     }
 }
 
@@ -79,6 +79,35 @@ private struct SometimesReadingRule: StatefulRule {
     mutating func updateValue() {
         log.anyChanged.append(Graph.anyInputsChanged(excluding: [trigger.identifier]))
         value = trigger.value + (log.readsInput ? input.value : 0)
+    }
+}
+
+private struct SkippingRule: StatefulRule {
+    typealias Value = Int
+
+    let input: Attribute<Int>
+    let trigger: Attribute<Int>
+
+    mutating func updateValue() {
+        _ = trigger.value
+        if !hasValue || Graph.anyInputsChanged(excluding: [trigger.identifier]) {
+            value = input.value
+        }
+    }
+}
+
+private struct MixedReadsRule: StatefulRule {
+    typealias Value = Int
+
+    let input: Attribute<Int>
+    let trigger: Attribute<Int>
+    let log: Log
+
+    private var anyChanged: Bool { Graph.anyInputsChanged(excluding: [trigger.identifier]) }
+
+    mutating func updateValue() {
+        log.changes.append([anyChanged, input.changedValue().changed, anyChanged])
+        value = trigger.value
     }
 }
 
@@ -303,8 +332,25 @@ struct ChangedInputTests {
         }
     }
 
+    // What a preference transform does: it reads its inputs only when one of them changed.
     @Test
-    func anyInputsChangedLeavesOutAnInputThatIsNoLongerRead() {
+    func anyInputsChangedSeesAChangeAfterAnUpdateThatSkippedTheInput() {
+        withSubgraph {
+            let input = Attribute(value: 1)
+            let trigger = Attribute(value: 1)
+            let rule = Attribute(SkippingRule(input: input, trigger: trigger))
+            #expect(rule.value == 1)
+            for value in 2 ... 3 {
+                trigger.value = value
+                _ = rule.value
+            }
+            input.value = 5
+            #expect(rule.value == 5)
+        }
+    }
+
+    @Test
+    func anyInputsChangedReportsAChangeOfAnAbandonedInputOnce() {
         withSubgraph {
             let log = Log()
             let input = Attribute(value: 1)
@@ -312,14 +358,27 @@ struct ChangedInputTests {
             let rule = Attribute(SometimesReadingRule(input: input, trigger: trigger, log: log))
             _ = rule.value
             log.readsInput = false
-            for value in 2 ... 4 {
-                trigger.value = value
-                _ = rule.value
-            }
             input.value = 2
-            trigger.value = 5
             _ = rule.value
-            #expect(log.anyChanged.last == false)
+            trigger.value = 2
+            _ = rule.value
+            #expect(log.anyChanged.suffix(2) == [true, false])
+        }
+    }
+
+    @Test
+    func anyInputsChangedAgreesWithReadsBeforeAndAfterIt() {
+        withSubgraph {
+            let log = Log()
+            let input = Attribute(value: 1)
+            let trigger = Attribute(value: 1)
+            let rule = Attribute(MixedReadsRule(input: input, trigger: trigger, log: log))
+            _ = rule.value
+            input.value = 2
+            _ = rule.value
+            trigger.value = 2
+            _ = rule.value
+            #expect(log.changes.suffix(2) == [[true, true, true], [false, false, false]])
         }
     }
 
