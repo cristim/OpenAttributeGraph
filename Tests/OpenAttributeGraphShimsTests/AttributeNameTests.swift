@@ -29,6 +29,21 @@ private struct ConstantRule: Rule {
     var value: Int { 5 }
 }
 
+private struct SeedVisitor: AttributeBodyVisitor {
+    var seeds: [Int] = []
+
+    mutating func visit<Body: _AttributeBody>(body: UnsafePointer<Body>) {
+        guard Body.self == SeededRule.self else { return }
+        seeds.append(UnsafeRawPointer(body).load(as: SeededRule.self).seed)
+    }
+}
+
+private struct SeededRule: Rule {
+    let seed: Int
+
+    var value: Int { seed }
+}
+
 @MainActor
 @Suite(.enabled(if: attributeGraphVendor == .oag))
 struct AttributeNameTests {
@@ -90,5 +105,18 @@ struct AttributeNameTests {
         #expect(_External.flags == [])
         #expect(OAGComparisonPriority.low.rawValue < OAGComparisonPriority.default.rawValue)
         #expect(OAGComparisonPriority.default.rawValue < OAGComparisonPriority.high.rawValue)
+    }
+
+    @Test
+    func visitorGetsTheBodyOfTheRule() {
+        let graph = Graph()
+        let subgraph = Subgraph(graph: graph)
+        withExtendedLifetime((graph, subgraph)) {
+            subgraph.apply {
+                var visitor = SeedVisitor()
+                Attribute(SeededRule(seed: 6)).visitBody(&visitor)
+                #expect(visitor.seeds == [6])
+            }
+        }
     }
 }
