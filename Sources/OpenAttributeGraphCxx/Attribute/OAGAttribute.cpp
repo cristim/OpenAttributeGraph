@@ -165,6 +165,9 @@ struct StoredAttribute {
     bool hadValue = false;
     // The body was mutated and no evaluation has run to its end since.
     bool bodyModified = false;
+    // The latest walks of invalidateObservers that came here and that marked this rule, which was not stale before.
+    uint64_t visitedInWalk = 0;
+    uint64_t markedInWalk = 0;
 };
 
 pthread_mutex_t attributeLock = PTHREAD_MUTEX_INITIALIZER;
@@ -203,11 +206,19 @@ void unlock_attributes() {
     }
 }
 
+// Every attribute in `attributes`, by its id. Never destroyed: threads may still use the graph while the process exits.
+std::unordered_map<OAGAttribute, StoredAttribute *> &attributesByID = *new std::unordered_map<OAGAttribute, StoredAttribute *>;
+
 StoredAttribute *findAttribute(OAGAttribute id) {
-    for (auto *entry = attributes; entry != nullptr; entry = entry->next) {
-        if (entry->id == id) return entry;
-    }
-    return nullptr;
+    const auto found = attributesByID.find(id);
+    return found != attributesByID.end() ? found->second : nullptr;
+}
+
+// Called with attributeLock held.
+void link_attribute_locked(StoredAttribute *entry) {
+    entry->next = attributes;
+    attributes = entry;
+    attributesByID.emplace(entry->id, entry);
 }
 
 // Called with attributeLock held. The attribute that an offset or indirect one stands for, or the attribute itself.
@@ -289,18 +300,15 @@ void mark_stale_locked(StoredAttribute *rule) {
 // was missed, which may have passed an old value on, nothing is spared. A store misses one that way too if that one was
 // handed the old value or is behind a rule the store marks.
 void invalidateObservers(StoredAttribute *source, bool stored = false) {
-    std::vector<OAGAttribute> pending{source->id};
-    std::vector<OAGAttribute> visited;
-    // The rules this change marked that were not stale before.
-    std::vector<OAGAttribute> marked;
+    static uint64_t walks = 0;
+    const uint64_t walk = ++walks;
+    std::vector<StoredAttribute *> pending{source};
     while (!pending.empty()) {
-        const OAGAttribute id = pending.back();
+        auto *input = pending.back();
         pending.pop_back();
-        if (std::find(visited.begin(), visited.end(), id) != visited.end()) continue;
-        visited.push_back(id);
-        auto *input = findAttribute(id);
-        if (input == nullptr) continue;
-        const bool behindMarked = std::find(marked.begin(), marked.end(), id) != marked.end();
+        if (input->visitedInWalk == walk) continue;
+        input->visitedInWalk = walk;
+        const bool behindMarked = input->markedInWalk == walk;
         for (auto *observer = input->observers; observer != nullptr; observer = observer->next) {
             auto *rule = findAttribute(observer->owner);
             if (rule == nullptr) continue;
@@ -312,9 +320,9 @@ void invalidateObservers(StoredAttribute *source, bool stored = false) {
                 !observer->explicitInput && observer->handed != rule->update && observer->known.update != rule->update) {
                 continue;
             }
-            if (!rule->needsEvaluation) marked.push_back(rule->id);
+            if (!rule->needsEvaluation) rule->markedInWalk = walk;
             mark_stale_locked(rule);
-            pending.push_back(rule->id);
+            if (rule->visitedInWalk != walk) pending.push_back(rule);
         }
     }
 }
@@ -492,6 +500,7 @@ void destroy_invalidated_locked(OAGAttribute keep) {
                 continue;
             }
             *cursor = entry->next;
+            attributesByID.erase(entry->id);
             removed.insert(entry->id);
             batch.push_back(entry);
         }
@@ -574,11 +583,11 @@ OAGAttribute create_offset_attribute(OAGAttribute attribute, uint64_t offset, st
     }
     auto *entry = new StoredAttribute{nextAttributeID, nullptr, nullptr, false, 0,
                                       nullptr, nullptr, false, false, attribute, OAGAttributeNil, offset,
-                                      0, nullptr, nullptr, nullptr, attributes, defaultSource};
+                                      0, nullptr, nullptr, nullptr, nullptr, defaultSource};
     adopt_locked(entry, current);
     const OAGAttribute id = entry->id;
     nextAttributeID += 4;
-    attributes = entry;
+    link_attribute_locked(entry);
     // It has no graph of its own.
     const auto *source = resolve_locked(id);
     const OAG::Graph *graph = source != nullptr ? source->data : nullptr;
@@ -1103,8 +1112,7 @@ OAGAttribute create_attribute(long index, const void *body, const void *value, O
     pthread_mutex_lock(&attributeLock);
     entry->id = nextAttributeID;
     nextAttributeID += 4;
-    entry->next = attributes;
-    attributes = entry;
+    link_attribute_locked(entry);
     adopt_locked(entry, subgraph);
     const OAGAttribute id = entry->id;
     // Before the unlock, so that a destruction cannot come first.
