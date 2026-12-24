@@ -10,6 +10,7 @@ final class TraceLog {
     var events: [String] = []
     /// Run by the next custom event.
     var action: (() -> Void)?
+    var child: Subgraph?
 
     static func of(_ context: UnsafeMutableRawPointer?) -> TraceLog {
         Unmanaged<TraceLog>.fromOpaque(context!).takeUnretainedValue()
@@ -241,6 +242,28 @@ struct TraceTests {
             }
             graph.removeTrace(traceID: id)
             #expect(log.events == ["begin", "subgraph", "child", "unchild", "child", "invalidated", "end"])
+        }
+    }
+
+    @Test
+    func aCallbackMayReleaseAnInvalidatedSubgraph() {
+        let graph = Graph()
+        let parent = Subgraph(graph: graph)
+        let log = TraceLog()
+        var trace = recordingTrace()
+        trace.invalidate_subgraph = { context, _ in
+            let log = TraceLog.of(context)
+            log.events.append("invalidated")
+            log.child = nil
+        }
+        log.child = Subgraph(graph: graph)
+        parent.addChild(log.child!)
+        withExtendedLifetime((graph, parent, log)) {
+            let id = graph.addTrace(&trace, context: Unmanaged.passUnretained(log).toOpaque())
+            parent.invalidate()
+            graph.removeTrace(traceID: id)
+            // The child is gone before its turn comes.
+            #expect(log.events == ["begin", "invalidated", "end"])
         }
     }
 

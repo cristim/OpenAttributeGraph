@@ -139,6 +139,14 @@ const OAG::Graph *add_child_locked(OAGSubgraphRef parent, OAGSubgraphRef child, 
     return parentIt->second.graph;
 }
 
+// False once the subgraph is gone, which a callback can bring about.
+bool is_listed(OAGSubgraphRef subgraph) {
+    pthread_mutex_lock(&linksLock);
+    const bool listed = links.count(subgraph) != 0;
+    pthread_mutex_unlock(&linksLock);
+    return listed;
+}
+
 // Marks the subgraph and the subgraphs below it invalid and detaches them. Safe to call for a subgraph that is gone.
 void invalidate_subtree(OAGSubgraphRef root) {
     // Attributes are destroyed once the whole subtree is marked.
@@ -168,13 +176,18 @@ void invalidate_subtree(OAGSubgraphRef root) {
         due.insert(due.end(), ids.begin(), ids.end());
     }
     pthread_mutex_unlock(&linksLock);
-    for (size_t index = 0; index < doomed.size(); ++index) {
-        OAG::trace::emit(doomedGraphs[index], &OAGTrace::invalidate_subgraph, doomed[index]);
-    }
     OAGTreeForgetSubgraphs(doomed);
     for (OAGSubgraphRef subgraph : doomed) {
         OAGAttributesInvalidateSubgraph(subgraph);
         if (subgraph->subgraph != nullptr) subgraph->subgraph->setInvalid(true);
+    }
+    // Only now: a callback may release any of them.
+    for (size_t index = 0; index < doomed.size() && OAG::trace::active(); ++index) {
+        OAG::trace::deliver(doomedGraphs[index], [subgraph = doomed[index]](const OAG::trace::Registration &entry) {
+            if (entry.trace.invalidate_subgraph != nullptr && is_listed(subgraph)) {
+                entry.trace.invalidate_subgraph(entry.context, subgraph);
+            }
+        });
     }
     // By identifier: an observer may remove others, or release a subgraph of the list.
     for (OAGObserverID observerID : due) end_observer(observerID, true);
@@ -377,7 +390,7 @@ void OAGSubgraphMove(OAGSubgraphRef cf_subgraph, OAGSubgraphRef parent) {
     }
     pthread_mutex_unlock(&linksLock);
     for (OAGSubgraphRef old : parents) {
-        OAG::trace::emit(graph, &OAGTrace::remove_child_subgraph, old, cf_subgraph);
+        if (is_listed(old)) OAG::trace::emit(graph, &OAGTrace::remove_child_subgraph, old, cf_subgraph);
     }
     if (adopted != nullptr) OAG::trace::emit(adopted, &OAGTrace::add_child_subgraph, parent, cf_subgraph);
 }
