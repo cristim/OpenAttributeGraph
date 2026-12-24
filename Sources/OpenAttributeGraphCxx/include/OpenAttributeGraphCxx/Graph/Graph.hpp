@@ -104,7 +104,7 @@ public:
     // OAGGraphClearUpdate sets the low bit of the thread's pointer to hide them from reads; they still count as updating.
     class UpdateScope final {
     public:
-        // Does nothing for a null graph. `ref` is only compared, never followed: it may be released already.
+        // Does nothing for a null graph unless updates are hidden. `ref` is only compared, never followed: it may be released already.
         UpdateScope(Graph * _Nullable graph, OAGGraphRef _Nullable ref) OAG_NOEXCEPT;
         ~UpdateScope() OAG_NOEXCEPT;
         UpdateScope(const UpdateScope &) = delete;

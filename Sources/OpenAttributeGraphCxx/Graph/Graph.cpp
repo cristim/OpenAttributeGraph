@@ -49,14 +49,15 @@ OAG::Graph::UpdateScope::UpdateScope(Graph *graph, OAGGraphRef ref) OAG_NOEXCEPT
 _graph(graph),
 _context(ref != nullptr ? &ref->context : nullptr),
 _previous(nullptr) {
-    if (_graph == nullptr) return;
-    if (!graph->thread_is_updating()) ++graph->transactions;
+    // A rule without a graph is pushed only while updates are hidden, so that it is not hidden too.
+    if (_graph == nullptr && !updates_are_hidden()) return;
+    if (_graph != nullptr && !graph->thread_is_updating()) ++graph->transactions;
     _previous = pthread_getspecific(current_key());
     pthread_setspecific(current_key(), this);
 }
 
 OAG::Graph::UpdateScope::~UpdateScope() OAG_NOEXCEPT {
-    if (_graph != nullptr) pthread_setspecific(current_key(), _previous);
+    if (frame_of(pthread_getspecific(current_key())) == this) pthread_setspecific(current_key(), _previous);
 }
 
 bool OAG::Graph::updates_are_hidden() OAG_NOEXCEPT {

@@ -523,6 +523,21 @@ struct ReadRecorderTests {
     }
 
     @Test
+    func aRuleWithoutAGraphEvaluatedInsideWithoutUpdateRecordsItsInputs() {
+        let graph = Graph()
+        let source = Attribute(value: 1)
+        let loose = Attribute(BodyRule { source.value })
+        Subgraph(graph: graph).apply {
+            let outer = Attribute(BodyRule { Graph.withoutUpdate { loose.value } })
+            #expect(outer.value == 1)
+
+            source.value = 2
+            #expect(loose.value == 2)
+        }
+        withExtendedLifetime(graph) {}
+    }
+
+    @Test
     func anOutputSetInsideWithoutUpdateIsKept() {
         let graph = Graph()
         Subgraph(graph: graph).apply {
