@@ -350,9 +350,7 @@ struct SubgraphDestructionTests {
     @Test
     func theInvalidationCallbackStillFindsTheAttribute() {
         let subgraph = makeSubgraph()
-        let attribute = subgraph.apply {
-            Attribute(value: Token(onDeinit: { subgraph.invalidate() }))
-        }
+        let attribute = makeProbe(in: subgraph, Probe(log: Log(), onValueDeinit: { subgraph.invalidate() }))
         var found: [Bool] = []
         graph.onInvalidation { found.append(AnyWeakAttribute($0).attribute != nil) }
         attribute.invalidateValue()
