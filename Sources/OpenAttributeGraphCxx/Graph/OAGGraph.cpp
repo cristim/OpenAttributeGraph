@@ -6,6 +6,7 @@
 #include <OpenAttributeGraphCxx/Graph/Graph.hpp>
 #include <OpenAttributeGraphCxx/Misc/assert.hpp>
 #include <OpenAttributeGraphCxx/Data/ClosureFunction.hpp>
+#include "../Attribute/AttributeUse.hpp"
 #include <new>
 #include <pthread.h>
 
@@ -212,11 +213,20 @@ void OAGGraphSetNeedsUpdate(OAGGraphRef graph) {
     graph->context.set_needs_update();
 }
 
+// GUESS: a subgraph invalidated while deferring is detached at once, and its attributes are destroyed at the end.
+// The hold is that of a running rule, so it delays the destructions of other graphs too.
 bool OAGGraphBeginDeferringSubgraphInvalidation(OAGGraphRef graph) {
-    // TODO
-    return false;
+    if (graph->context.isInvalid()) {
+        OAG::precondition_failure("invalidated graph");
+    }
+    const bool was_deferring = graph->context.get_graph().deferringSubgraphInvalidation.exchange(true);
+    if (!was_deferring) OAGAttributesBeginUse();
+    return was_deferring;
 }
 
+// The graph may have been invalidated since the matching begin.
 void OAGGraphEndDeferringSubgraphInvalidation(OAGGraphRef graph, bool was_deferring) {
-    // TODO
+    if (!was_deferring && graph->context.get_graph().deferringSubgraphInvalidation.exchange(false)) {
+        OAGAttributesEndUse(OAGAttributeNil);
+    }
 }

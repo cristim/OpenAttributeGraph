@@ -208,4 +208,17 @@ struct GraphUpdateTests {
             #expect(graph.mainUpdates == 1)
         }
     }
+
+    @Test
+    func keepsInvalidatedAttributesUntilTheDeferringEnds() {
+        withGraph { graph in
+            let child = Subgraph(graph: graph)
+            let attribute = child.apply { Attribute(value: 1) }
+            graph.withoutSubgraphInvalidation {
+                graph.withoutSubgraphInvalidation { child.invalidate() }
+                #expect(attribute.identifier.hasValue)
+            }
+            #expect(!attribute.identifier.hasValue)
+        }
+    }
 }

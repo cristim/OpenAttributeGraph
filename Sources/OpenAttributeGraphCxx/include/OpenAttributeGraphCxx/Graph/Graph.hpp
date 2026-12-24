@@ -128,6 +128,7 @@ public:
     std::atomic<uint64_t> changes{0};
     std::atomic<uint64_t> mainThreadUpdates{0};
     std::atomic<uint64_t> needsUpdateAt{0};
+    std::atomic<bool> deferringSubgraphInvalidation{false};
 
 public:
     #if OAG_OBJC_FOUNDATION

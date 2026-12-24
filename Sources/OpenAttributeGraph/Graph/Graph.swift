@@ -186,7 +186,9 @@ extension Graph {
     }
 
     public func withoutSubgraphInvalidation<V>(_ body: () -> V) -> V {
-        preconditionFailure("TODO")
+        let wasDeferring = beginDeferringSubgraphInvalidation()
+        defer { endDeferringSubgraphInvalidation(wasDeferring: wasDeferring) }
+        return body()
     }
 
     public func withDeadline<V>(
