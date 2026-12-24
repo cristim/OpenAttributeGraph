@@ -18,6 +18,24 @@ const CFStringRef OAGDescriptionIncludeValues = CFSTR("include-values");
 const CFStringRef OAGDescriptionTruncationLimit = CFSTR("truncation-limit");
 const CFStringRef OAGDescriptionMaxFrames = CFSTR("max-frames");
 
+CFTypeRef OAGGraphDescription(OAGGraphRef graph, CFDictionaryRef options) {
+    if (graph == nullptr) {
+        return OAG::Graph::description(nullptr, (__bridge NSDictionary*)options);
+    }
+    if (graph->context.isInvalid()) {
+        OAG::precondition_failure("invalidated graph");
+    }
+    return OAG::Graph::description(&graph->context.get_graph(), (__bridge NSDictionary*)options);
+}
+
+void OAGGraphArchiveJSON(char const * _Nullable name) {
+    OAG::Graph::write_to_file(nullptr, name, 0);
+}
+
+void OAGGraphArchiveJSON2(char const * _Nullable name, bool exclude_values) {
+    OAG::Graph::write_to_file(nullptr, name, exclude_values);
+}
+
 CFTypeRef OAG::Graph::description(const Graph * _Nullable graph, NSDictionary* dic) {
     NSString *format = dic[(__bridge NSString *)OAGDescriptionFormat];
     const bool includeValues = [dic[(__bridge NSString *)OAGDescriptionIncludeValues] boolValue];
@@ -36,12 +54,19 @@ CFTypeRef OAG::Graph::description(const Graph * _Nullable graph, NSDictionary* d
     id result;
     if ([format isEqualToString:(__bridge NSString *)OAGDescriptionFormatDictionary]) {
         NSData *data = [NSData dataWithBytesNoCopy:text length:strlen(text) freeWhenDone:YES];
-        result = [NSJSONSerialization JSONObjectWithData:data options:NSJSONReadingMutableContainers error:nil];
+        NSMutableDictionary *dictionary =
+            [NSJSONSerialization JSONObjectWithData:data options:NSJSONReadingMutableContainers error:nil];
+        // As the compatibility tests expect: without a graph, the graphs are listed only when all are asked for.
+        if (graph == nullptr && ![dic[(__bridge NSString *)OAGDescriptionAllGraphs] boolValue]) {
+            dictionary[@"graphs"] = @[];
+        }
+        result = dictionary;
     } else {
         result = [NSString stringWithUTF8String:text];
         free(text);
     }
-    return result != nil ? CFAutorelease((__bridge_retained CFTypeRef)result) : NULL;
+    // Right with and without ARC.
+    return result != nil ? CFAutorelease(CFRetain((__bridge CFTypeRef)result)) : NULL;
 }
 
 #endif /* OAG_OBJC_FOUNDATION */

@@ -20,7 +20,7 @@ struct GraphCompatibilityTests {
     }
 
     #if canImport(Darwin)
-    @Test(.disabled(if: !compatibilityTestEnabled, "Not implemented on OAG"))
+    @Test
     func graphArchiveJSON() throws {
         struct Graphs: Codable {
             var version: Int
@@ -39,7 +39,7 @@ struct GraphCompatibilityTests {
         #expect(graphs.version == 2)
     }
 
-    @Test(.disabled(if: !compatibilityTestEnabled, "Not implemented on OAG"))
+    @Test
     func graphDescriptionDict() throws {
         let description = try #require(Graph.description(
             nil,
@@ -52,7 +52,7 @@ struct GraphCompatibilityTests {
         #expect((dic["graphs"] as? NSArray)?.count == 0)
     }
 
-    @Test(.disabled(if: !compatibilityTestEnabled, "Not implemented on OAG"))
+    @Test
     func graphDescriptionDot() throws {
         let options = NSMutableDictionary()
         options[DescriptionOption.format] = Graph.descriptionFormatDot
