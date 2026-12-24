@@ -1120,8 +1120,18 @@ void OAGGraphWithUpdate(
     void (* callback)(const void *context OAG_SWIFT_CONTEXT) OAG_SWIFT_CC(swift),
     const void *context
 ) {
-    // TODO
+    const OAG::AttributeUse use;
+    const OAGAttribute previous = updatingAttribute;
+    const bool previousWasStale = updatingAttributeWasStale;
+    const void *previousSubgraph = updatingSubgraph;
+    // What the callback reads and outputs is the attribute's, as in its rule.
+    if (attribute != previous) updatingAttributeWasStale = false;
+    updatingAttribute = attribute;
+    updatingSubgraph = OAGSubgraphGetCurrent();
     callback(context);
+    updatingAttribute = previous;
+    updatingAttributeWasStale = previousWasStale;
+    updatingSubgraph = previousSubgraph;
 }
 
 namespace {

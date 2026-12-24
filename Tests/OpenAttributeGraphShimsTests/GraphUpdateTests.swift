@@ -73,4 +73,22 @@ struct GraphUpdateTests {
             IndirectAttribute(source: source).projectedValue.validate()
         }
     }
+
+    @Test
+    func readsInsideAnUpdateOfARuleAreItsInputs() {
+        withGraph { _ in
+            let source = Attribute(value: 1)
+            let rule = Attribute(PairRule(log: Log()))
+            _ = rule.value
+            var current: AnyAttribute?
+            AnyRuleContext(attribute: rule.identifier).update {
+                _ = source.value
+                current = AnyAttribute.current
+            }
+            #expect(current == rule.identifier)
+            #expect(AnyAttribute.current == nil)
+            source.value = 2
+            #expect(rule.valueState.contains(.dirty))
+        }
+    }
 }
