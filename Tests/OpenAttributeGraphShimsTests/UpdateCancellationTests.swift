@@ -106,6 +106,27 @@ private struct EvaluatingRule: StatefulRule {
     }
 }
 
+/// Reads through an indirect attribute, and while `log.cancels` moves that to another source and gives up.
+private struct SwitchingRule: StatefulRule {
+    typealias Value = Int
+
+    let trigger: Attribute<Int>
+    let indirect: IndirectAttribute<Int>
+    let replacement: Attribute<Int>
+    let log: Log
+
+    mutating func updateValue() {
+        _ = trigger.value
+        let (read, changed) = indirect.projectedValue.changedValue()
+        log.changed.append(changed)
+        if log.cancels {
+            indirect.source = replacement
+            __OAGGraphCancelUpdate()
+        }
+        value = read
+    }
+}
+
 @MainActor
 @Suite(.enabled(if: attributeGraphVendor == .oag))
 struct UpdateCancellationTests {
@@ -333,6 +354,57 @@ struct UpdateCancellationTests {
                     })
                 }
                 #expect(cancelled)
+            }
+        }
+    }
+
+    @Test
+    func readerThatIsNotRunningAsksACancelledRuleAgain() {
+        let graph = Graph()
+        let subgraph = Subgraph(graph: graph)
+        withExtendedLifetime((graph, subgraph)) {
+            subgraph.apply {
+                @Attribute var input = 1
+                let log = Log()
+                log.cancels = false
+                let rule = Attribute(CancellingRule(source: $input, log: log))
+                let owner = Attribute(ReadingRule(source: Attribute(value: 0), log: Log()))
+                #expect(rule.value == 1)
+                #expect(owner.value == 0)
+
+                log.cancels = true
+                input = 2
+                #expect(AnyRuleContext(attribute: owner.identifier)[rule] == 1)
+                #expect(owner.valueState.contains(.dirty))
+            }
+        }
+    }
+
+    @Test
+    func sourceMovedDuringACancelledEvaluationIsStillNews() {
+        let graph = Graph()
+        let subgraph = Subgraph(graph: graph)
+        withExtendedLifetime((graph, subgraph)) {
+            subgraph.apply {
+                @Attribute var trigger = 1
+                let log = Log()
+                log.cancels = false
+                let indirect = IndirectAttribute(source: Attribute(value: 10))
+                let rule = Attribute(SwitchingRule(
+                    trigger: $trigger,
+                    indirect: indirect,
+                    replacement: Attribute(value: 20),
+                    log: log
+                ))
+                #expect(rule.value == 10)
+
+                log.cancels = true
+                trigger = 2
+                #expect(rule.value == 10)
+
+                log.cancels = false
+                #expect(rule.value == 20)
+                #expect(log.changed == [true, false, true])
             }
         }
     }
