@@ -12,6 +12,7 @@
 #include <cstdlib>
 #include <optional>
 #include <pthread.h>
+#include <unordered_map>
 #include <vector>
 
 const OAGAttribute OAGAttributeNil = OAGAttribute(OAG::AttributeID::Kind::Null);
@@ -105,6 +106,8 @@ struct StoredAttribute {
     uint64_t update = 0;
     // What OAGGraphGetAttributeInfo hands out; created on first use and kept for the life of the attribute.
     OAGAttributeType *typeInfo = nullptr;
+    // The latest walk of invalidateObservers that came here.
+    uint64_t visitedInWalk = 0;
 };
 
 pthread_mutex_t attributeLock = PTHREAD_MUTEX_INITIALIZER;
@@ -112,11 +115,19 @@ StoredAttribute *attributes = nullptr;
 uint32_t nextAttributeID = 4;
 uint64_t updateCount = 0;
 
+// Every attribute in `attributes`, by its id. Never destroyed: threads may still use the graph while the process exits.
+std::unordered_map<OAGAttribute, StoredAttribute *> &attributesByID = *new std::unordered_map<OAGAttribute, StoredAttribute *>;
+
 StoredAttribute *findAttribute(OAGAttribute id) {
-    for (auto *entry = attributes; entry != nullptr; entry = entry->next) {
-        if (entry->id == id) return entry;
-    }
-    return nullptr;
+    const auto found = attributesByID.find(id);
+    return found != attributesByID.end() ? found->second : nullptr;
+}
+
+// Called with attributeLock held.
+void link_attribute_locked(StoredAttribute *entry) {
+    entry->next = attributes;
+    attributes = entry;
+    attributesByID.emplace(entry->id, entry);
 }
 
 // A value taken out of an attribute to be destroyed once attributeLock is released: destroying a value can run
@@ -162,20 +173,19 @@ ObservedGeneration *findOrAddObserver(StoredAttribute *input, OAGAttribute owner
 // Called with attributeLock held. A changed input makes every cached rule that
 // observed it stale, including rules that depend on those rules transitively.
 void invalidateObservers(StoredAttribute *source) {
-    std::vector<OAGAttribute> pending{source->id};
-    std::vector<OAGAttribute> visited;
+    static uint64_t walks = 0;
+    const uint64_t walk = ++walks;
+    std::vector<StoredAttribute *> pending{source};
     while (!pending.empty()) {
-        const OAGAttribute id = pending.back();
+        auto *input = pending.back();
         pending.pop_back();
-        if (std::find(visited.begin(), visited.end(), id) != visited.end()) continue;
-        visited.push_back(id);
-        auto *input = findAttribute(id);
-        if (input == nullptr) continue;
+        if (input->visitedInWalk == walk) continue;
+        input->visitedInWalk = walk;
         for (auto *observer = input->observers; observer != nullptr; observer = observer->next) {
             auto *rule = findAttribute(observer->owner);
             if (rule == nullptr || rule->updating) continue;
             rule->needsEvaluation = true;
-            pending.push_back(rule->id);
+            if (rule->visitedInWalk != walk) pending.push_back(rule);
         }
     }
 }
@@ -204,9 +214,9 @@ OAGAttribute create_offset_attribute(OAGAttribute attribute, uint64_t offset, st
     }
     auto *entry = new StoredAttribute{nextAttributeID, nullptr, nullptr, false, 0,
                                       nullptr, nullptr, false, false, attribute, OAGAttributeNil, offset,
-                                      0, nullptr, nullptr, nullptr, attributes, defaultSource};
+                                      0, nullptr, nullptr, nullptr, nullptr, defaultSource};
     nextAttributeID += 4;
-    attributes = entry;
+    link_attribute_locked(entry);
     pthread_mutex_unlock(&attributeLock);
     return entry->id;
 }
@@ -435,8 +445,7 @@ OAGAttribute OAGGraphCreateAttribute(long index, const void *body, const void * 
     pthread_mutex_lock(&attributeLock);
     entry->id = nextAttributeID;
     nextAttributeID += 4;
-    entry->next = attributes;
-    attributes = entry;
+    link_attribute_locked(entry);
     pthread_mutex_unlock(&attributeLock);
     return entry->id;
 }
