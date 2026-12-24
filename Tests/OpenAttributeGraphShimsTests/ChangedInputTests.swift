@@ -82,6 +82,21 @@ private struct SometimesReadingRule: StatefulRule {
     }
 }
 
+/// Asks for changes on every update, and reads `input` only while `log.readsInput` is set.
+private struct ReturningRule: StatefulRule {
+    typealias Value = Int
+
+    let input: Attribute<Int>
+    let trigger: Attribute<Int>
+    let log: Log
+
+    mutating func updateValue() {
+        log.anyChanged.append(Graph.anyInputsChanged(excluding: [trigger.identifier]))
+        if log.readsInput { log.changes.append([input.changedValue().changed]) }
+        value = trigger.value
+    }
+}
+
 private struct SkippingRule: StatefulRule {
     typealias Value = Int
 
@@ -383,6 +398,27 @@ struct ChangedInputTests {
             trigger.value = 2
             _ = rule.value
             #expect(log.anyChanged.suffix(2) == [true, false])
+        }
+    }
+
+    @Test
+    func readingAnAbandonedInputAgainSaysItChanged() {
+        withSubgraph {
+            let log = Log()
+            let input = Attribute(value: 1)
+            let trigger = Attribute(value: 1)
+            let rule = Attribute(ReturningRule(input: input, trigger: trigger, log: log))
+            _ = rule.value
+            log.readsInput = false
+            trigger.value = 2
+            _ = rule.value
+            input.value = 2
+            _ = rule.value
+            #expect(log.anyChanged.last == true)
+            log.readsInput = true
+            trigger.value = 3
+            _ = rule.value
+            #expect(log.changes == [[true], [true]])
         }
     }
 
