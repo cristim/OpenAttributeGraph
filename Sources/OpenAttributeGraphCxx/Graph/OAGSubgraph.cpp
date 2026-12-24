@@ -60,18 +60,6 @@ void unlink_parent_locked(OAGSubgraphRef parent, OAGSubgraphRef child) {
     }
 }
 
-// Called with linksLock held.
-void add_child_locked(OAGSubgraphRef parent, OAGSubgraphRef child, uint8_t tag) {
-    auto parentIt = links.find(parent);
-    auto childIt = links.find(child);
-    if (parentIt == links.end() || childIt == links.end() || parentIt->second.invalid || childIt->second.invalid) return;
-    auto &children = parentIt->second.children;
-    if (std::find(children.begin(), children.end(), child) != children.end()) return;
-    children.push_back(child);
-    parentIt->second.childTags.push_back(tag);
-    childIt->second.parents.push_back(parent);
-}
-
 // The subgraph and everything below it that is not invalid, each once. Called with linksLock held.
 std::vector<OAGSubgraphRef> subtree_locked(OAGSubgraphRef root) {
     std::vector<OAGSubgraphRef> result;
@@ -88,6 +76,30 @@ std::vector<OAGSubgraphRef> subtree_locked(OAGSubgraphRef root) {
         }
     }
     return result;
+}
+
+// True if `child` can hang below `parent`: both are valid and the parent does not lie in the child, which would close a
+// cycle. Called with linksLock held.
+bool can_adopt_locked(OAGSubgraphRef parent, OAGSubgraphRef child) {
+    auto parentIt = links.find(parent);
+    auto childIt = links.find(child);
+    if (parentIt == links.end() || childIt == links.end() || parentIt->second.invalid || childIt->second.invalid) {
+        return false;
+    }
+    const auto tree = subtree_locked(child);
+    return std::find(tree.begin(), tree.end(), parent) == tree.end();
+}
+
+// Called with linksLock held.
+void add_child_locked(OAGSubgraphRef parent, OAGSubgraphRef child, uint8_t tag) {
+    if (!can_adopt_locked(parent, child)) return;
+    auto parentIt = links.find(parent);
+    auto childIt = links.find(child);
+    auto &children = parentIt->second.children;
+    if (std::find(children.begin(), children.end(), child) != children.end()) return;
+    children.push_back(child);
+    parentIt->second.childTags.push_back(tag);
+    childIt->second.parents.push_back(parent);
 }
 
 // Marks the subgraph and the subgraphs below it invalid and detaches them. Safe to call for a subgraph that is gone.
@@ -259,7 +271,7 @@ void OAGSubgraphAddChild(OAGSubgraphRef parent, OAGSubgraphRef child) {
 }
 
 void OAGSubgraphAddChild2(OAGSubgraphRef parent, OAGSubgraphRef child, uint8_t tag) {
-    if (parent == nullptr || child == nullptr || parent == child) {
+    if (parent == nullptr || child == nullptr) {
         return;
     }
     pthread_mutex_lock(&linksLock);
@@ -277,14 +289,9 @@ void OAGSubgraphRemoveChild(OAGSubgraphRef parent, OAGSubgraphRef child) {
 // Nothing happens if `parent` cannot take it: it is invalid or lies in the subgraph itself.
 void OAGSubgraphMove(OAGSubgraphRef cf_subgraph, OAGSubgraphRef parent) {
     pthread_mutex_lock(&linksLock);
-    const auto tree = subtree_locked(cf_subgraph);
     auto it = links.find(cf_subgraph);
-    bool allowed = it != links.end() && !it->second.invalid;
-    if (allowed && parent != nullptr) {
-        auto target = links.find(parent);
-        allowed = target != links.end() && !target->second.invalid &&
-            std::find(tree.begin(), tree.end(), parent) == tree.end();
-    }
+    const bool allowed = parent != nullptr ? can_adopt_locked(parent, cf_subgraph)
+                                           : it != links.end() && !it->second.invalid;
     if (allowed) {
         uint8_t tag = 0;
         const auto parents = it->second.parents;

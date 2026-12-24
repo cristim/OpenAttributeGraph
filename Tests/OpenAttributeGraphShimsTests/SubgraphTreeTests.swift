@@ -90,4 +90,23 @@ struct SubgraphTreeTests {
         #expect(parents[2].childCount == 1)
         withExtendedLifetime(graph) {}
     }
+
+    @Test
+    func refusesAnAncestorAsChild() {
+        let graph = Graph()
+        let top = Subgraph(graph: graph)
+        let middle = Subgraph(graph: graph)
+        let bottom = Subgraph(graph: graph)
+        top.addChild(middle)
+        middle.addChild(bottom)
+
+        bottom.addChild(top)
+        middle.addChild(top, tag: 1)
+        top.addChild(top)
+        #expect(bottom.childCount == 0)
+        #expect(middle.childCount == 1)
+        #expect(top.childCount == 1)
+        #expect(top.parentCount == 0)
+        withExtendedLifetime(graph) {}
+    }
 }
