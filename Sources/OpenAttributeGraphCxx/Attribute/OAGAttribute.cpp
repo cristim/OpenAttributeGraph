@@ -158,6 +158,8 @@ struct StoredAttribute {
     uint64_t cancelledUpdate = 0;
     // The rule whose evaluation read this one and led to the latest evaluation.
     OAGAttribute reader = OAGAttributeNil;
+    // It had a value when the latest evaluation started.
+    bool hadValue = false;
     // The body was mutated and no evaluation has run to its end since.
     bool bodyModified = false;
 };
@@ -350,16 +352,17 @@ void forget_reads_locked(const StoredAttribute *rule) {
     }
 }
 
-// Cancels the running rule if it has a value to leave in place, and tells whether it is cancelled. Without one its
-// readers would get nothing, so it has to run to its end.
+// Cancels the running rule if it has a value to leave in place, and tells whether it is cancelled. One that started
+// without a value is never told: its readers would get nothing, so it has to run to its end.
 bool cancel_update(bool onlyPastDeadline) {
     pthread_mutex_lock(&attributeLock);
     auto *rule = findAttribute(runningRule);
-    if (rule != nullptr && rule->hasValue &&
+    const bool cancellable = rule != nullptr && rule->hadValue && rule->hasValue;
+    if (cancellable &&
         (!onlyPastDeadline || (rule->data != nullptr && rule->data->deadline_passed()))) {
         cancel_locked(rule);
     }
-    const bool cancelled = rule != nullptr && rule->cancelledUpdate == rule->update;
+    const bool cancelled = cancellable && rule->cancelledUpdate == rule->update;
     pthread_mutex_unlock(&attributeLock);
     return cancelled;
 }
@@ -1001,6 +1004,7 @@ OAGValue get_value(OAGAttribute attribute, OAGAttribute readAs, OAGAttribute rec
         entry->updating = true;
         entry->update = ++updateCount;
         entry->reader = runningRule;
+        entry->hadValue = entry->hasValue;
         entry->needsEvaluation = false;
         if (!inUse) ++attributeUses;
         inUse = true;
@@ -1119,7 +1123,7 @@ bool OAGGraphSetValue(OAGAttribute attribute, const void *value, OAGTypeID type)
     // Not an assignment from elsewhere, which marks every observer.
     const bool stored = entry->updating && updatingAttribute == attribute;
     // A cancelled rule leaves its old value in place.
-    if (stored && entry->cancelledUpdate == entry->update && entry->hasValue) {
+    if (stored && entry->cancelledUpdate == entry->update && entry->hadValue && entry->hasValue) {
         pthread_mutex_unlock(&attributeLock);
         return false;
     }
@@ -1392,7 +1396,7 @@ bool OAGGraphCancelUpdateIfNeeded(void) {
 bool OAGGraphUpdateWasCancelled(void) {
     pthread_mutex_lock(&attributeLock);
     auto *entry = findAttribute(updatingAttribute);
-    const bool cancelled = entry != nullptr && entry->cancelledUpdate != 0;
+    const bool cancelled = entry != nullptr && entry->hadValue && entry->cancelledUpdate != 0;
     pthread_mutex_unlock(&attributeLock);
     return cancelled;
 }

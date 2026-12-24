@@ -64,6 +64,22 @@ private struct SkippingRule: StatefulRule {
     }
 }
 
+/// Reads its source and stores twice, whether or not that read cancelled it.
+private struct RelayingRule: StatefulRule {
+    typealias Value = Int
+
+    let source: Attribute<Int>
+    let log: Log
+
+    mutating func updateValue() {
+        _ = source.value
+        log.cancelled.append(__OAGGraphCancelUpdateIfNeeded())
+        log.told.append(updateWasCancelled)
+        value = 10
+        value = 11
+    }
+}
+
 @MainActor
 @Suite(.enabled(if: attributeGraphVendor == .oag))
 struct UpdateCancellationTests {
@@ -186,6 +202,30 @@ struct UpdateCancellationTests {
                 subgraph.update(flags: AnyAttribute.Flags(rawValue: 1))
                 #expect(log.runs == 2)
                 #expect(subgraph.isDirty(flags: AnyAttribute.Flags(rawValue: 1)))
+            }
+        }
+    }
+
+    @Test
+    func ruleWithoutValueCancelledThroughItsInputIsNotTold() {
+        let graph = Graph()
+        let subgraph = Subgraph(graph: graph)
+        withExtendedLifetime((graph, subgraph)) {
+            subgraph.apply {
+                @Attribute var input = 1
+                let log = Log()
+                log.cancels = false
+                let rule = Attribute(CancellingRule(source: $input, log: log))
+                #expect(rule.value == 1)
+
+                log.cancels = true
+                input = 2
+                let relayLog = Log()
+                let relay = Attribute(RelayingRule(source: rule, log: relayLog))
+                #expect(relay.value == 11)
+                #expect(relayLog.cancelled == [false])
+                #expect(relayLog.told == [false])
+                #expect(relay.valueState.contains(.dirty))
             }
         }
     }
