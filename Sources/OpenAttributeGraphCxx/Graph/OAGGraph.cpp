@@ -205,11 +205,6 @@ void OAGGraphSetNeedsUpdate(OAGGraphRef graph) {
     // graph->context->set_needs_update();
 }
 
-bool OAGGraphAnyInputsChanged(const OAGAttribute *excluded_inputs, size_t count) {
-    // TODO
-    return false;
-}
-
 bool OAGGraphBeginDeferringSubgraphInvalidation(OAGGraphRef graph) {
     // TODO
     return false;
