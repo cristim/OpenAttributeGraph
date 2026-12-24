@@ -14,7 +14,11 @@ struct MallocZoneTests {
         let zone = malloc_default_zone()
         #expect(__OAGGraphExternalMallocZone() == zone)
         #expect(__OAGGraphVMRegionMallocZone() == zone)
-        #expect(__OAGMallocZoneGetCurrentSwiftMetadata() == zone)
+    }
+
+    @Test
+    func noSwiftMetadataIsCurrent() {
+        #expect(__OAGMallocZoneGetCurrentSwiftMetadata() == nil)
     }
 }
 #endif

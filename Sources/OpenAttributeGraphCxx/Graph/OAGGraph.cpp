@@ -287,7 +287,7 @@ malloc_zone_t *OAGGraphVMRegionMallocZone(void) {
     return malloc_default_zone();
 }
 
-malloc_zone_t *OAGMallocZoneGetCurrentSwiftMetadata(void) {
-    return malloc_default_zone();
+const void *OAGMallocZoneGetCurrentSwiftMetadata(void) {
+    return nullptr;
 }
 #endif
