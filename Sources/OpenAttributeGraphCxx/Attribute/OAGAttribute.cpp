@@ -648,7 +648,7 @@ OAGAttribute OAGGraphCreateAttribute(long index, const void *body, const void * 
                                       OAGAttributeNil, OAGAttributeNil, 0,
                                       value != nullptr ? 1u : 0u, nullptr, subgraph, graph, nullptr};
     entry->external = isRule && (OAGSwiftRuleFlags(index) & OAGAttributeTypeFlagsExternal) != 0;
-    // Its value comes from outside, so there is nothing to run, for a subgraph update either.
+    // Its value comes from outside: only a read without a value, or an invalidation, runs its body.
     if (entry->external) {
         entry->needsEvaluation = false;
         entry->evaluated = true;
