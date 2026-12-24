@@ -86,6 +86,23 @@ private struct RelayingRule: StatefulRule {
 
 private final class Cycle {
     var reader: Attribute<Int>?
+    var reads = true
+}
+
+/// Reads its source only while `cycle.reads`.
+private struct SometimesReadingRule: StatefulRule {
+    typealias Value = Int
+
+    let source: Attribute<Int>
+    let trigger: Attribute<Int>
+    let cycle: Cycle
+
+    mutating func updateValue() {
+        if cycle.reads {
+            _ = source.value
+        }
+        value = trigger.value
+    }
 }
 
 /// Evaluates its own reader, then gives up while `log.cancels`, before it stores.
@@ -381,13 +398,15 @@ struct UpdateCancellationTests {
                 log.cancels = false
                 let rule = Attribute(CancellingRule(source: $input, log: log))
                 let owner = Attribute(ReadingRule(source: Attribute(value: 0), log: Log()))
+                let above = Attribute(ReadingRule(source: owner, log: Log()))
                 #expect(rule.value == 1)
-                #expect(owner.value == 0)
+                #expect(above.value == 0)
 
                 log.cancels = true
                 input = 2
                 #expect(AnyRuleContext(attribute: owner.identifier)[rule] == 1)
                 #expect(owner.valueState.contains(.dirty))
+                #expect(above.valueState.contains(.dirty))
             }
         }
     }
@@ -445,6 +464,59 @@ struct UpdateCancellationTests {
                 signal = 1
                 #expect(signalled.value == 2)
                 #expect(signalledLog.modified == [false, true])
+            }
+        }
+    }
+
+    @Test
+    func readersOfAReaderOfACancelledRuleAskAgain() {
+        let graph = Graph()
+        let subgraph = Subgraph(graph: graph)
+        withExtendedLifetime((graph, subgraph)) {
+            subgraph.apply {
+                @Attribute var input = 1
+                let log = Log()
+                let cycle = Cycle()
+                log.cancels = false
+                let rule = Attribute(EvaluatingRule(source: $input, cycle: cycle, log: log))
+                #expect(rule.value == 1)
+                let inner = Attribute(ReadingRule(source: rule, log: Log()))
+                let outer = Attribute(ReadingRule(source: inner, log: Log()))
+                #expect(outer.value == 1)
+                cycle.reader = outer
+
+                log.cancels = true
+                input = 2
+                #expect(rule.value == 1)
+                #expect(outer.valueState.contains(.dirty))
+
+                log.cancels = false
+                #expect(outer.value == 2)
+            }
+        }
+    }
+
+    @Test
+    func readerThatDidNotReadTheCancelledRuleAgainIsLeftAlone() {
+        let graph = Graph()
+        let subgraph = Subgraph(graph: graph)
+        withExtendedLifetime((graph, subgraph)) {
+            subgraph.apply {
+                @Attribute var input = 1
+                let log = Log()
+                let cycle = Cycle()
+                log.cancels = false
+                let rule = Attribute(EvaluatingRule(source: $input, cycle: cycle, log: log))
+                let reader = Attribute(SometimesReadingRule(source: rule, trigger: Attribute(value: 0), cycle: cycle))
+                #expect(rule.value == 1)
+                #expect(reader.value == 0)
+                cycle.reader = reader
+
+                cycle.reads = false
+                log.cancels = true
+                input = 2
+                #expect(rule.value == 1)
+                #expect(!reader.valueState.contains(.dirty))
             }
         }
     }

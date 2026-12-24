@@ -38,6 +38,8 @@ private final class Token {
     let factor = 2
 }
 
+private struct CountedRule: _AttributeBody {}
+
 private struct InternedRule: _AttributeBody {
     var seed: Int
 }
@@ -120,6 +122,32 @@ struct GraphEntryPointTests {
     }
     #endif
 
+    #if OPENATTRIBUTEGRAPH_TEST_HOOKS
+    // Creating an attribute and `typeIndex`'s users retain and release an index: an interned type is not counted.
+    @Test
+    func internedTypeIsNotReferenceCounted() {
+        let graph = Graph()
+        let subgraph = Subgraph(graph: graph)
+        let type = UnsafeMutablePointer<_AttributeType>.allocate(capacity: 1)
+        defer { type.deallocate() }
+        UnsafeMutableRawPointer(type).initializeMemory(as: UInt8.self, repeating: 0, count: MemoryLayout<_AttributeType>.stride)
+        type.pointee.value_id = Metadata(Int.self)
+        type.pointee.update = retainClosure { _, _ in }
+        defer { releaseClosure(type.pointee.update) }
+        let index = _internAttributeType(graph.graphContext, Metadata(CountedRule.self)) { UnsafePointer(type) }
+        let count = ruleTypeRetainCount(index)
+        withExtendedLifetime((graph, subgraph)) {
+            subgraph.apply {
+                let body = CountedRule()
+                _ = withUnsafePointer(to: body) { createAttribute(index, $0, nil) }
+                #expect(ruleTypeRetainCount(index) == count)
+                releaseRuleType(index)
+                #expect(ruleTypeRetainCount(index) == count)
+            }
+        }
+    }
+    #endif
+
     @Test
     func internedTypeIsMadeOnceAndCreatesAttributes() {
         let graph = Graph()
@@ -171,3 +199,11 @@ private func retainClosure(_ body: @escaping (UnsafeMutableRawPointer, AnyAttrib
 
 @_silgen_name("OAGReleaseClosure")
 private func releaseClosure(_ closure: _OAGClosureStorage)
+
+#if OPENATTRIBUTEGRAPH_TEST_HOOKS
+@_silgen_name("OAGRuleTypeRetainCountForTesting")
+private func ruleTypeRetainCount(_ index: Int) -> Int
+
+@_silgen_name("OAGSwiftReleaseRuleType")
+private func releaseRuleType(_ index: Int)
+#endif

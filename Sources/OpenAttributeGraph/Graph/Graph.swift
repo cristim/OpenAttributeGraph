@@ -151,6 +151,16 @@ func OAGSwiftReleaseRuleType(_ index: Int) {
     Unmanaged.passUnretained(graphRuleType(index)).release()
 }
 
+#if OPENATTRIBUTEGRAPH_TEST_HOOKS
+@_silgen_name("swift_retainCount")
+private func swiftRetainCount(_ object: UnsafeMutableRawPointer) -> Int
+
+@_cdecl("OAGRuleTypeRetainCountForTesting")
+func OAGRuleTypeRetainCountForTesting(_ index: Int) -> Int {
+    swiftRetainCount(Unmanaged.passUnretained(graphRuleType(index)).toOpaque())
+}
+#endif
+
 @_cdecl("OAGSwiftRuleValueMetadata")
 func OAGSwiftRuleValueMetadata(_ index: Int) -> UnsafeRawPointer {
     UnsafeRawPointer(graphRuleType(index).valueType)
