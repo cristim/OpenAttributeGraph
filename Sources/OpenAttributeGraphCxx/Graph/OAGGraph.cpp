@@ -107,10 +107,6 @@ void OAGGraphStopProfiling(_Nullable OAGGraphRef graph) {
     graph->context.get_graph().stop_profiling();
 }
 
-void OAGGraphResetProfile(_Nullable OAGGraphRef graph) {
-    // TODO
-}
-
 const void * _Nullable OAGGraphGetContext(OAGGraphRef graph) {
     if (graph->context.isInvalid()) {
         OAG::precondition_failure("invalidated graph");

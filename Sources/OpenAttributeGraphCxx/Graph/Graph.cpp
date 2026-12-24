@@ -43,19 +43,6 @@ bool OAG::Graph::deadline_passed() const OAG_NOEXCEPT {
 #endif
 }
 
-void OAG::Graph::all_start_profiling(uint32_t) OAG_NOEXCEPT {
-    // TODO
-}
-void OAG::Graph::all_stop_profiling() OAG_NOEXCEPT {
-    // TODO
-}
-void OAG::Graph::start_profiling(uint32_t) OAG_NOEXCEPT {
-    // TODO
-}
-void OAG::Graph::stop_profiling() OAG_NOEXCEPT {
-    // TODO
-}
-
 namespace {
 void *frame_of(void *value) {
     return reinterpret_cast<void *>(reinterpret_cast<uintptr_t>(value) & ~static_cast<uintptr_t>(1));

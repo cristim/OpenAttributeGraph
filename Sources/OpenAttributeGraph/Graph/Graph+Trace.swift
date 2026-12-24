@@ -14,6 +14,11 @@ extension Graph {
         __OAGGraphAddTraceEvent(self, event, context, Metadata(A.self))
     }
 
+    /// Counts the mark in the profile and hands it to the `mark_profile` callbacks of all traces.
+    public static func markProfile(name: UnsafePointer<Int8>) {
+        __OAGGraphMarkProfile(name)
+    }
+
     /// Nil, as `OAGGraphCopyTracePath`: no trace is written to a file.
     public static var tracePath: String? { nil }
 }

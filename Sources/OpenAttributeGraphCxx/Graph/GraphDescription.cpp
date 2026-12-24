@@ -7,6 +7,7 @@
 #include <OpenAttributeGraphCxx/Graph/Graph.hpp>
 #include <OpenAttributeGraphCxx/Misc/assert.hpp>
 #include "../Attribute/AttributeSnapshot.hpp"
+#include "Profile.hpp"
 #include <algorithm>
 #include <cstring>
 
@@ -106,7 +107,21 @@ char *OAG::copy_json_description(const Graph *graph, bool includeValues, size_t 
         out += "\"id\":" + std::to_string(static_cast<unsigned long>(graphs[index]->id)) + ",\"nodes\":[" + nodes +
             "],\"edges\":[" + edges + "]}";
     }
-    out += "]}";
+    out += "],\"profile\":{";
+    const auto entries = profile_entries(graph);
+    for (const bool mark : {false, true}) {
+        out += mark ? "],\"marks\":[" : "\"events\":[";
+        const char *separator = "{\"name\":";
+        for (const auto &entry : entries) {
+            if (entry.mark != mark) continue;
+            out += separator;
+            separator = ",{\"name\":";
+            append_quoted(out, entry.name);
+            out += ",\"count\":" + std::to_string(static_cast<unsigned long long>(entry.count)) +
+                ",\"duration_ns\":" + std::to_string(static_cast<unsigned long long>(entry.nanoseconds)) + "}";
+        }
+    }
+    out += "]}}";
     return strdup(out.c_str());
 }
 

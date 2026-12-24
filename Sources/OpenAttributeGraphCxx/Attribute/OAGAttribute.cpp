@@ -757,6 +757,14 @@ std::vector<OAG::AttributeSnapshot> OAG::attribute_snapshots(const Graph *graph,
     return result;
 }
 
+const OAG::Graph *OAG::attribute_graph(OAGAttribute attribute) {
+    pthread_mutex_lock(&attributeLock);
+    const auto *entry = resolve_locked(attribute);
+    const Graph *graph = entry != nullptr ? entry->data : nullptr;
+    unlock_attributes();
+    return graph;
+}
+
 std::vector<OAG::AttributeSnapshot> OAG::stack_snapshots() {
     std::vector<AttributeSnapshot> result;
     pthread_mutex_lock(&attributeLock);

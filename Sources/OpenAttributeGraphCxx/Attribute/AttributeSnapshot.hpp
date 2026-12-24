@@ -34,6 +34,9 @@ std::vector<AttributeSnapshot> attribute_snapshots(const Graph *_Nullable graph,
 // The attributes being evaluated on this thread, the innermost first.
 std::vector<AttributeSnapshot> stack_snapshots();
 
+// The graph of an attribute or of its source; null for an unknown one.
+const Graph *_Nullable attribute_graph(OAGAttribute attribute);
+
 // Implemented with the descriptions (GraphDescription.cpp); as the C functions of the same names.
 char *copy_dot_description(const Graph *_Nullable graph, bool includeValues, size_t valueLimit);
 char *copy_json_description(const Graph *_Nullable graph, bool includeValues, size_t valueLimit);

@@ -53,6 +53,26 @@ OAG_EXPORT
 OAG_REFINED_FOR_SWIFT
 void OAGGraphResetProfile(_Nullable OAGGraphRef graph);
 
+// GUESS: the signature. True if the graph, or every graph, is being profiled.
+OAG_EXPORT
+OAG_REFINED_FOR_SWIFT
+bool OAGGraphIsProfilingEnabled(_Nullable OAGGraphRef graph);
+
+// GUESS: the signatures, after the `begin_event` callback. The time between a begin and the end with the same attribute
+// and name on this thread adds to the event's total in the attribute's graph.
+OAG_EXPORT
+OAG_REFINED_FOR_SWIFT
+void OAGGraphBeginProfileEvent(OAGAttribute attribute, const char *name);
+
+OAG_EXPORT
+OAG_REFINED_FOR_SWIFT
+void OAGGraphEndProfileEvent(OAGAttribute attribute, const char *name);
+
+// GUESS: the signature. Counts the mark and adds the time since the previous one.
+OAG_EXPORT
+OAG_REFINED_FOR_SWIFT
+void OAGGraphMarkProfile(const char *name);
+
 OAG_EXPORT
 OAG_REFINED_FOR_SWIFT
 const void * _Nullable OAGGraphGetContext(OAGGraphRef graph) OAG_SWIFT_NAME(getter:OAGGraphRef.context(self:));
