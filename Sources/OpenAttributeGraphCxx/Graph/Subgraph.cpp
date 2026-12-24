@@ -29,12 +29,3 @@ _context((OAGGraphContextStorage &)context),
 _isInvalid(false) {
     // TODO
 }
-
-OAGUniqueID OAG::Subgraph::add_observer(OAG::ClosureFunction<void> observer) const OAG_NOEXCEPT {
-    // TODO
-    return OAGMakeUniqueID();
-}
-
-void OAG::Subgraph::remove_observer(OAGUniqueID observerID) const OAG_NOEXCEPT {
-    // TODO
-}

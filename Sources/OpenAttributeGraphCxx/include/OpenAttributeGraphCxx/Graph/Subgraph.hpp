@@ -59,9 +59,6 @@ public:
     void invalidate_and_delete_(bool) const OAG_NOEXCEPT;
     
     void apply(OAGAttributeFlags flags, OAG::ClosureFunction<void, OAGAttribute> body) const OAG_NOEXCEPT;
-    
-    OAGUniqueID add_observer(OAG::ClosureFunction<void> observer) const OAG_NOEXCEPT;
-    void remove_observer(OAGUniqueID observerID) const OAG_NOEXCEPT;
 
     // MARK: - Init and deinit
     

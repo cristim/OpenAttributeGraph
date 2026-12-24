@@ -10,6 +10,9 @@
 #include <new>
 #include <pthread.h>
 
+// Implemented with the subgraphs (OAGSubgraph.cpp).
+void OAGSubgraphsInvalidateContext(OAGGraphContextRef context);
+
 OAGGraphRef OAGGraphCreate() {
     return OAGGraphCreateShared(nullptr);
 }
@@ -119,6 +122,11 @@ OAGGraphContextRef OAGGraphGetGraphContext(OAGGraphRef graph) {
 }
 
 void OAGGraphInvalidate(OAGGraphRef graph) {
+    if (graph->context.isInvalid()) {
+        return;
+    }
+    OAGSubgraphsInvalidateContext(OAGGraphGetGraphContext(graph));
+    // An observer may have invalidated the graph already.
     if (graph->context.isInvalid()) {
         return;
     }
