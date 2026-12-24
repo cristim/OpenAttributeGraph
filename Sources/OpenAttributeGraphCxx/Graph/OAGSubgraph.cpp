@@ -139,10 +139,11 @@ const OAG::Graph *add_child_locked(OAGSubgraphRef parent, OAGSubgraphRef child, 
     return parentIt->second.graph;
 }
 
-// False once the subgraph is gone, which a callback can bring about.
-bool is_listed(OAGSubgraphRef subgraph) {
+// False once the subgraph is gone, which a callback can bring about. `invalid` tells it from a new one at its address.
+bool is_listed(OAGSubgraphRef subgraph, bool invalid) {
     pthread_mutex_lock(&linksLock);
-    const bool listed = links.count(subgraph) != 0;
+    const auto it = links.find(subgraph);
+    const bool listed = it != links.end() && it->second.invalid == invalid;
     pthread_mutex_unlock(&linksLock);
     return listed;
 }
@@ -184,7 +185,7 @@ void invalidate_subtree(OAGSubgraphRef root) {
     // Only now: a callback may release any of them.
     for (size_t index = 0; index < doomed.size() && OAG::trace::active(); ++index) {
         OAG::trace::deliver(doomedGraphs[index], [subgraph = doomed[index]](const OAG::trace::Registration &entry) {
-            if (entry.trace.invalidate_subgraph != nullptr && is_listed(subgraph)) {
+            if (entry.trace.invalidate_subgraph != nullptr && is_listed(subgraph, true)) {
                 entry.trace.invalidate_subgraph(entry.context, subgraph);
             }
         });
@@ -243,14 +244,14 @@ void OAG::trace::replay_subgraphs(const Graph *graph) {
     pthread_mutex_unlock(&linksLock);
     for (OAGSubgraphRef subgraph : subgraphs) {
         deliver_to(traces_of(graph), [subgraph](const Registration &entry) {
-            if (entry.trace.created_subgraph != nullptr && is_listed(subgraph)) {
+            if (entry.trace.created_subgraph != nullptr && is_listed(subgraph, false)) {
                 entry.trace.created_subgraph(entry.context, subgraph);
             }
         }, Delivery::lifecycle);
     }
     for (const auto &[parent, child] : children) {
         deliver_to(traces_of(graph), [parent = parent, child = child](const Registration &entry) {
-            if (entry.trace.add_child_subgraph != nullptr && is_listed(parent) && is_listed(child)) {
+            if (entry.trace.add_child_subgraph != nullptr && is_listed(parent, false) && is_listed(child, false)) {
                 entry.trace.add_child_subgraph(entry.context, parent, child);
             }
         }, Delivery::lifecycle);
@@ -416,7 +417,7 @@ void OAGSubgraphMove(OAGSubgraphRef cf_subgraph, OAGSubgraphRef parent) {
     }
     pthread_mutex_unlock(&linksLock);
     for (OAGSubgraphRef old : parents) {
-        if (is_listed(old)) OAG::trace::emit(graph, &OAGTrace::remove_child_subgraph, old, cf_subgraph);
+        if (is_listed(old, false)) OAG::trace::emit(graph, &OAGTrace::remove_child_subgraph, old, cf_subgraph);
     }
     if (adopted != nullptr) OAG::trace::emit(adopted, &OAGTrace::add_child_subgraph, parent, cf_subgraph);
 }

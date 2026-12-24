@@ -7,6 +7,9 @@
 #include <OpenAttributeGraphCxx/Misc/assert.hpp>
 #include "Trace.hpp"
 #include "../Attribute/AttributeSnapshot.hpp"
+
+// Implemented with the attributes (OAGAttribute.cpp).
+bool OAGAttributeExists(OAGAttribute attribute);
 #include <algorithm>
 #include <deque>
 #include <mutex>
@@ -22,8 +25,9 @@ const OAG::Graph *traced_graph(OAGGraphRef graph) {
     return graph->context.isInvalid() ? nullptr : &graph->context.get_graph();
 }
 
-// Removes the matching registrations and tells each of them that it ended.
-template <class Predicate> void remove_traces(Predicate matches) {
+// Removes the matching registrations and tells each of them that it ended, first with destroy_graph if the graph goes
+// away. Each is removed before its calls, so one that invalidates the graph again is not told twice.
+template <class Predicate> void remove_traces(Predicate matches, bool graphDestroyed = false) {
     std::vector<OAGUniqueID> ids;
     {
         const std::lock_guard<std::mutex> lock(traceLock);
@@ -44,7 +48,10 @@ template <class Predicate> void remove_traces(Predicate matches) {
                 break;
             }
         }
-        OAG::trace::deliver_to(removed, [](const OAG::trace::Registration &entry) {
+        OAG::trace::deliver_to(removed, [graphDestroyed](const OAG::trace::Registration &entry) {
+            if (graphDestroyed && entry.trace.destroy_graph != nullptr) {
+                entry.trace.destroy_graph(entry.context, entry.ref);
+            }
             if (entry.trace.end_trace != nullptr) entry.trace.end_trace(entry.context, entry.ref);
         }, OAG::trace::Delivery::end);
     }
@@ -68,11 +75,18 @@ OAGUniqueID add_trace(OAGGraphRef graph, const OAGTrace *trace, void *context, b
 
 thread_local bool replaying = false;
 
-// Like emit, but also inside a callback: begin_trace may ask for the replay.
+bool exists(OAGAttribute attribute) {
+    return attribute == OAGAttributeNil || OAGAttributeExists(attribute);
+}
+
+// Like emit, but also inside a callback: begin_trace may ask for the replay. An earlier call may have destroyed the
+// attribute or the input the call is about.
 template <class... Parameters, class... Arguments>
-void replay(const OAG::Graph *graph, void (*OAGTrace::*callback)(void *, Parameters...), Arguments... arguments) {
+void replay(const OAG::Graph *graph, OAGAttribute attribute, OAGAttribute input,
+            void (*OAGTrace::*callback)(void *, Parameters...), Arguments... arguments) {
     OAG::trace::deliver_to(OAG::trace::traces_of(graph), [&](const OAG::trace::Registration &entry) {
-        if (auto function = entry.trace.*callback) function(entry.context, arguments...);
+        auto function = entry.trace.*callback;
+        if (function && exists(attribute) && exists(input)) function(entry.context, arguments...);
     }, OAG::trace::Delivery::lifecycle);
 }
 
@@ -103,11 +117,7 @@ bool is_registered(OAGUniqueID id) {
 
 void context_destroyed(OAGGraphRef ref) {
     if (!active()) return;
-    const Graph *graph = traced_graph(ref);
-    deliver_to(traces_of(graph), [ref](const Registration &entry) {
-        if (entry.ref == ref && entry.trace.destroy_graph != nullptr) entry.trace.destroy_graph(entry.context, ref);
-    }, Delivery::lifecycle);
-    remove_traces([ref](const Registration &entry) { return entry.ref == ref; });
+    remove_traces([ref](const Registration &entry) { return entry.ref == ref; }, true);
     // What an end_trace added to the graph that goes away gets no call.
     const std::lock_guard<std::mutex> lock(traceLock);
     const auto dead = std::remove_if(registered.begin(), registered.end(),
@@ -160,10 +170,13 @@ void OAGGraphPrepareTrace(OAGGraphRef graph) {
     OAG::trace::replay_subgraphs(data);
     const auto attributes = OAG::attribute_snapshots(data, 0);
     for (const auto &attribute : attributes) {
-        replay(data, attribute.indirect ? &OAGTrace::added_indirect_attribute : &OAGTrace::added_attribute, attribute.id);
+        replay(data, attribute.id, OAGAttributeNil,
+               attribute.indirect ? &OAGTrace::added_indirect_attribute : &OAGTrace::added_attribute, attribute.id);
     }
     for (const auto &attribute : attributes) {
-        for (OAGAttribute input : attribute.inputs) replay(data, &OAGTrace::add_edge, attribute.id, input, 0u);
+        for (OAGAttribute input : attribute.inputs) {
+            replay(data, attribute.id, input, &OAGTrace::add_edge, attribute.id, input, 0u);
+        }
     }
     replaying = false;
 }

@@ -197,6 +197,29 @@ struct TraceTests {
     }
 
     @Test
+    func invalidatingFromDestroyGraphTellsEachTraceOnce() {
+        let graph = Graph()
+        let first = TraceLog()
+        let second = TraceLog()
+        var trace = recordingTrace()
+        trace.destroy_graph = { context, _ in
+            let log = TraceLog.of(context)
+            log.events.append("destroy")
+            let action = log.action
+            log.action = nil
+            action?()
+        }
+        withExtendedLifetime((graph, first, second)) {
+            _ = graph.addTrace(&trace, context: Unmanaged.passUnretained(first).toOpaque())
+            _ = graph.addTrace(&trace, context: Unmanaged.passUnretained(second).toOpaque())
+            first.action = { graph.invalidate() }
+            graph.invalidate()
+            #expect(first.events == ["begin", "destroy", "end"])
+            #expect(second.events == ["begin", "destroy", "end"])
+        }
+    }
+
+    @Test
     func invalidationEndsTheTrace() {
         let graph = Graph()
         let log = TraceLog()
