@@ -33,7 +33,6 @@ OAG::Graph::Graph() OAG_NOEXCEPT {
 
 bool OAG::Graph::deadline_passed() const OAG_NOEXCEPT {
     const uint64_t limit = deadline;
-    if (limit == 0) return false;
 #if OAG_TARGET_OS_DARWIN
     return mach_absolute_time() >= limit;
 #else
@@ -89,6 +88,15 @@ const bool OAG::Graph::thread_is_updating() const OAG_NOEXCEPT {
         value = scope->_previous;
     }
     return false;
+}
+
+const OAG::Graph *OAG::Graph::updating_graph() OAG_NOEXCEPT {
+    for (void *value = pthread_getspecific(current_key()); value != nullptr;) {
+        auto *scope = static_cast<const UpdateScope *>(frame_of(value));
+        if (scope->_graph != nullptr) return scope->_graph;
+        value = scope->_previous;
+    }
+    return nullptr;
 }
 
 const bool OAG::Graph::is_context_updating(const OAG::Graph::Context &context) const OAG_NOEXCEPT {

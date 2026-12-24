@@ -101,7 +101,8 @@ OAG_EXPORT
 OAG_REFINED_FOR_SWIFT
 void OAGGraphSetNeedsUpdate(OAGGraphRef graph) OAG_SWIFT_NAME(OAGGraphRef.setNeedsUpdate(self:));
 
-// GUESS: a deadline is in mach_absolute_time units (nanoseconds of the monotonic clock elsewhere), and 0 means none.
+// GUESS: a deadline is in mach_absolute_time units (nanoseconds of the monotonic clock elsewhere), and UINT64_MAX means
+// none. Setting it on an invalidated graph is allowed.
 OAG_EXPORT
 OAG_REFINED_FOR_SWIFT
 void OAGGraphSetDeadline(OAGGraphRef graph, uint64_t deadline);
@@ -110,9 +111,10 @@ OAG_EXPORT
 OAG_REFINED_FOR_SWIFT
 uint64_t OAGGraphGetDeadline(OAGGraphRef graph);
 
+// GUESS: of the graph this thread is updating; false outside an update.
 OAG_EXPORT
 OAG_REFINED_FOR_SWIFT
-bool OAGGraphHasDeadlinePassed(OAGGraphRef graph);
+bool OAGGraphHasDeadlinePassed(void);
 
 // GUESS: the signature. `body` runs as with OAGGraphClearUpdate: what it reads is no input of the running rule.
 OAG_EXPORT

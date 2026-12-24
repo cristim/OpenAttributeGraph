@@ -214,10 +214,8 @@ const void * _Nullable OAGGraphClearUpdate(void) {
     return value;
 }
 
+// The graph may have been invalidated since withDeadline set the deadline it now restores.
 void OAGGraphSetDeadline(OAGGraphRef graph, uint64_t deadline) {
-    if (graph->context.isInvalid()) {
-        OAG::precondition_failure("invalidated graph");
-    }
     graph->context.get_graph().deadline = deadline;
 }
 
@@ -228,11 +226,9 @@ uint64_t OAGGraphGetDeadline(OAGGraphRef graph) {
     return graph->context.get_graph().deadline;
 }
 
-bool OAGGraphHasDeadlinePassed(OAGGraphRef graph) {
-    if (graph->context.isInvalid()) {
-        OAG::precondition_failure("invalidated graph");
-    }
-    return graph->context.get_graph().deadline_passed();
+bool OAGGraphHasDeadlinePassed(void) {
+    const OAG::Graph *graph = OAG::Graph::updating_graph();
+    return graph != nullptr && graph->deadline_passed();
 }
 
 void OAGGraphWithoutUpdate(void (*body)(const void *context OAG_SWIFT_CONTEXT) OAG_SWIFT_CC(swift), const void *context) {

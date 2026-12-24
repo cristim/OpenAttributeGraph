@@ -12,6 +12,7 @@ private final class Log {
     var changed: [Bool] = []
     var cancelled: [Bool] = []
     var modified: [Bool] = []
+    var passed: [Bool] = []
 }
 
 /// Reads its source, then gives up while `log.cancels`, before or after it stores.
@@ -24,6 +25,7 @@ private struct CancellingRule: StatefulRule {
 
     mutating func updateValue() {
         log.runs += 1
+        log.passed.append(__OAGGraphHasDeadlinePassed())
         log.told.append(updateWasCancelled)
         log.modified.append(AnyAttribute.currentWasModified)
         let (read, changed) = source.changedValue()
@@ -196,13 +198,13 @@ struct UpdateCancellationTests {
                 #expect(early == 2)
 
                 input = 3
-                let late = graph.withDeadline(1) {
-                    #expect(__OAGGraphHasDeadlinePassed(graph))
+                let late = graph.withDeadline(0) {
+                    #expect(!__OAGGraphHasDeadlinePassed())
                     return rule.value
                 }
                 #expect(late == 2)
-                #expect(__OAGGraphGetDeadline(graph) == 0)
-                #expect(!__OAGGraphHasDeadlinePassed(graph))
+                #expect(__OAGGraphGetDeadline(graph) == .max)
+                #expect(log.passed == [false, false, true])
                 #expect(log.cancelled == [false, false, true])
             }
         }
@@ -295,5 +297,15 @@ struct UpdateCancellationTests {
                 #expect(log.modified == [false, false])
             }
         }
+    }
+
+    @Test
+    func deadlineIsRestoredAfterTheGraphIsInvalidated() {
+        let graph = Graph()
+        let shared = Graph(shared: graph)
+        graph.withDeadline(1) {
+            graph.invalidate()
+        }
+        #expect(__OAGGraphGetDeadline(shared) == .max)
     }
 }
