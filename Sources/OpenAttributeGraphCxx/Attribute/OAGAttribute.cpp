@@ -212,6 +212,12 @@ void invalidateObservers(StoredAttribute *source) {
     }
 }
 
+// Called with attributeLock held. True if the next read of the attribute runs its rule.
+bool is_stale_locked(const StoredAttribute *entry) {
+    return (!entry->hasValue || entry->needsEvaluation) && entry->ruleIndex != 0 && entry->body != nullptr &&
+        !entry->updating && !entry->selfDestroyed;
+}
+
 // Called with attributeLock held. True if the attribute, or a source it reads through, waits to be destroyed.
 bool is_invalidated_locked(OAGAttribute id) {
     for (auto *entry = findAttribute(id); entry != nullptr; entry = findAttribute(entry->parent)) {
@@ -642,6 +648,7 @@ OAGAttribute OAGGraphCreateAttribute(long index, const void *body, const void * 
                                       OAGAttributeNil, OAGAttributeNil, 0,
                                       value != nullptr ? 1u : 0u, nullptr, subgraph, graph, nullptr};
     entry->external = isRule && (OAGSwiftRuleFlags(index) & OAGAttributeTypeFlagsExternal) != 0;
+    if (entry->external) entry->needsEvaluation = false;
     pthread_mutex_lock(&attributeLock);
     entry->id = nextAttributeID;
     nextAttributeID += 4;
@@ -693,8 +700,7 @@ OAGValue get_value(OAGAttribute attribute, OAGAttribute readAs, OAGValueOptions 
         if (inUse) OAGAttributesEndUse(attribute);
         return {base.value != nullptr ? static_cast<const char *>(base.value) + offset : nullptr, base.flags};
     }
-    const bool needsUpdate = entry != nullptr && (!entry->hasValue || entry->needsEvaluation) &&
-                             entry->ruleIndex != 0 && entry->body != nullptr && !entry->updating && !entry->selfDestroyed;
+    const bool needsUpdate = entry != nullptr && is_stale_locked(entry);
     const bool wasStale = needsUpdate && entry->hasValue;
     if (needsUpdate) {
         entry->updating = true;
@@ -818,9 +824,23 @@ void OAGGraphSetOutputValue(const void *value, const OAGTypeID type) {
     }
 }
 
+// The other states (pending, main references, self modified) describe parts of an update that this graph does not have.
 OAGValueState OAGGraphGetValueState(OAGAttribute attribute) {
-    // TODO
-    return {};
+    pthread_mutex_lock(&attributeLock);
+    auto *entry = findAttribute(attribute);
+    // An offset or indirect attribute reads its source.
+    while (entry != nullptr && entry->parent != OAGAttributeNil) entry = findAttribute(entry->parent);
+    OAGValueState state = OAGValueStateNone;
+    if (entry != nullptr) {
+        if (is_stale_locked(entry)) state |= OAGValueStateDirty;
+        if (entry->updating) state |= OAGValueStateUpdating;
+        if (entry->hasValue) state |= OAGValueStateValueExists;
+        if (entry->ruleIndex != 0 && (OAGSwiftRuleFlags(entry->ruleIndex) & OAGAttributeTypeFlagsMainThread) != 0) {
+            state |= OAGValueStateMainThread;
+        }
+    }
+    pthread_mutex_unlock(&attributeLock);
+    return state;
 }
 
 bool OAGGraphHasValue(OAGAttribute attribute) {
