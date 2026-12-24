@@ -80,15 +80,22 @@ void OAGTypeInjectEnumTag(OAGTypeID typeID, uint32_t tag, void *value) OAG_SWIFT
 
 #endif /* OPENATTRIBUTEGRAPH_RELEASE */
 
-// TODO
+// Call `body` with the tag, payload type and payload of the value of the enum `type`.
+// Return false, without calling it, if the value has no payload that can be read.
 OAG_EXPORT
 OAG_REFINED_FOR_SWIFT
-bool OAGTypeApplyEnumData();
+bool OAGTypeApplyEnumData(OAGTypeID type, const void *value,
+                          void (*body)(size_t tag, OAGTypeID payload_type, const void *payload,
+                                       const void *_Nullable context OAG_SWIFT_CONTEXT) OAG_SWIFT_CC(swift),
+                          const void *_Nullable context);
 
-// TODO
+// The same, and what `body` writes to the payload stays in the value.
 OAG_EXPORT
 OAG_REFINED_FOR_SWIFT
-bool OAGTypeApplyMutableEnumData();
+bool OAGTypeApplyMutableEnumData(OAGTypeID type, void *value,
+                                 void (*body)(size_t tag, OAGTypeID payload_type, void *payload,
+                                              const void *_Nullable context OAG_SWIFT_CONTEXT) OAG_SWIFT_CC(swift),
+                                 const void *_Nullable context);
 
 OAG_EXPORT
 OAG_REFINED_FOR_SWIFT
