@@ -3,6 +3,7 @@
 //  OpenAttributeGraphCxx
 
 #include <OpenAttributeGraph/OAGAttribute.h>
+#include <OpenAttributeGraph/OAGComparison.h>
 #include <OpenAttributeGraph/OAGSubgraph.h>
 #include <OpenAttributeGraphCxx/Attribute/AttributeID.hpp>
 #include <OpenAttributeGraphCxx/Graph/Graph.hpp>
@@ -126,18 +127,29 @@ struct TakenValue {
     }
 };
 
+TakenValue allocate_value(const OAG::swift::metadata *type) {
+    TakenValue value;
+    value.type = type;
+    value.buffer = malloc(std::max<size_t>(type->getValueWitnesses()->getStride(), 1));
+    if (value.buffer == nullptr) OAG::precondition_failure("attribute value allocation failure");
+    return value;
+}
+
 // Called with attributeLock held. Moves the value of the attribute out (the attribute has no value afterwards).
 TakenValue take_value_locked(StoredAttribute *entry) {
-    TakenValue taken;
-    if (!entry->hasValue) return taken;
-    const size_t size = std::max<size_t>(entry->type->getValueWitnesses()->getStride(), 1);
-    taken.type = entry->type;
-    taken.buffer = malloc(size);
-    if (taken.buffer == nullptr) OAG::precondition_failure("attribute value allocation failure");
+    if (!entry->hasValue) return {};
+    TakenValue taken = allocate_value(entry->type);
     entry->type->vw_initializeWithTake(reinterpret_cast<swift::OpaqueValue *>(taken.buffer),
                                        reinterpret_cast<swift::OpaqueValue *>(entry->storage));
     entry->hasValue = false;
     return taken;
+}
+
+TakenValue copy_value_locked(const StoredAttribute *entry) {
+    TakenValue copy = allocate_value(entry->type);
+    entry->type->vw_initializeWithCopy(reinterpret_cast<swift::OpaqueValue *>(copy.buffer),
+                                       reinterpret_cast<swift::OpaqueValue *>(entry->storage));
+    return copy;
 }
 
 // Called with attributeLock held.
@@ -373,6 +385,13 @@ void OAGGraphSetIndirectAttribute(OAGAttribute attribute1, OAGAttribute attribut
     pthread_mutex_unlock(&attributeLock);
 }
 
+namespace {
+// The mode that External, the body of an attribute set from outside, declares.
+bool is_equal_value(const void *lhs, const void *rhs, OAGTypeID type) {
+    return OAGCompareValues(lhs, rhs, type, OAGComparisonOptionsComparisonModeEquatableAlways);
+}
+}
+
 OAGAttribute OAGGraphCreateAttribute(long index, const void *body, const void * value) {
     const bool isRule = (index & 1) != 0;
     auto *type = reinterpret_cast<const OAG::swift::metadata *>(
@@ -489,6 +508,7 @@ bool OAGGraphSetValue(OAGAttribute attribute, const void *value, OAGTypeID type)
         pthread_mutex_unlock(&attributeLock);
         const OAGValue destination = OAGGraphGetValue(attribute, 0, type);
         if (destination.value == nullptr || value == nullptr) return false;
+        if (is_equal_value(destination.value, value, type)) return false;
         auto *metadata = reinterpret_cast<const OAG::swift::metadata *>(type);
         metadata->vw_assignWithCopy(
             reinterpret_cast<swift::OpaqueValue *>(const_cast<void *>(destination.value)),
@@ -506,6 +526,21 @@ bool OAGGraphSetValue(OAGAttribute attribute, const void *value, OAGTypeID type)
         invalidateObservers(entry);
         pthread_mutex_unlock(&attributeLock);
         return true;
+    }
+    // The output of a running rule always counts as a change.
+    if (entry->hasValue && !entry->updating) {
+        // An == can use the graph, also to change this attribute: compare a copy without the lock.
+        TakenValue current = copy_value_locked(entry);
+        const uint64_t generation = entry->generation;
+        pthread_mutex_unlock(&attributeLock);
+        const bool isEqual = is_equal_value(current.buffer, value, type);
+        current.destroy();
+        pthread_mutex_lock(&attributeLock);
+        entry = findAttribute(attribute);
+        if (entry == nullptr || (isEqual && entry->hasValue && entry->generation == generation)) {
+            pthread_mutex_unlock(&attributeLock);
+            return false;
+        }
     }
     // Assigning is taking the old value out, copying the new one in and destroying the old one after the unlock.
     TakenValue replaced = take_value_locked(entry);
