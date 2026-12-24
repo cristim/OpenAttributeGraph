@@ -2,6 +2,7 @@
 //  GraphEntryPointTests.swift
 //  OpenAttributeGraphShimsTests
 
+import Foundation
 import OpenAttributeGraphShims
 import Testing
 
