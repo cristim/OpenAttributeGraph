@@ -140,6 +140,9 @@ public:
     const static pthread_key_t& current_key() OAG_NOEXCEPT {
         return _current_update_key;
     }
+
+    // True while OAGGraphClearUpdate hides the innermost update of this thread.
+    static bool updates_are_hidden() OAG_NOEXCEPT;
     
     Graph() OAG_NOEXCEPT;
     

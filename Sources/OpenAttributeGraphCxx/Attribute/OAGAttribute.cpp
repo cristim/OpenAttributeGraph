@@ -854,6 +854,11 @@ OAGAttribute OAGGraphCreateAttribute(long index, const void *body, const void * 
 }
 
 namespace {
+// Who a read without another recorder is for: the rule being updated, unless OAGGraphClearUpdate hid it.
+OAGAttribute current_reader() {
+    return OAG::Graph::updates_are_hidden() ? OAGAttributeNil : updatingAttribute;
+}
+
 // Reads `attribute` and records it as the input `readAs` of `recorder`; a nil or destroyed recorder records nothing. A
 // weak read of a destroyed attribute gives no value; a strong one is a programming error.
 OAGValue get_value(OAGAttribute attribute, OAGAttribute readAs, OAGAttribute recorder, OAGValueOptions options,
@@ -962,7 +967,7 @@ OAGValue get_value(OAGAttribute attribute, OAGAttribute readAs, OAGAttribute rec
 }
 
 OAGValue OAGAttributeReadValue(OAGAttribute attribute, OAGValueOptions options, OAGTypeID type, bool weak) {
-    return get_value(attribute, attribute, updatingAttribute, options, type, weak);
+    return get_value(attribute, attribute, current_reader(), options, type, weak);
 }
 
 const OAGValue OAGGraphGetValue(OAGAttribute attribute, OAGValueOptions options, OAGTypeID type) {
@@ -1188,9 +1193,9 @@ OAGAttribute find_cached_attribute(long hash, OAGTypeID bodyType, const void *bo
     return OAGAttributeNil;
 }
 
-// The input is the owner's, or without one that of the rule being updated.
+// The input is the owner's, or without one the current reader's.
 OAGValue read_cached_attribute(OAGAttribute attribute, OAGAttribute owner, OAGTypeID valueType) {
-    const OAGAttribute recorder = owner != OAGAttributeNil ? owner : updatingAttribute;
+    const OAGAttribute recorder = owner != OAGAttributeNil ? owner : current_reader();
     return get_value(attribute, attribute, recorder, 0, valueType, false);
 }
 }

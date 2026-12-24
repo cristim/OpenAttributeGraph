@@ -59,7 +59,12 @@ OAG::Graph::UpdateScope::~UpdateScope() OAG_NOEXCEPT {
     if (_graph != nullptr) pthread_setspecific(current_key(), _previous);
 }
 
-// GUESS: hiding the updates changes which attribute is current, not whether the thread is updating.
+bool OAG::Graph::updates_are_hidden() OAG_NOEXCEPT {
+    void *value = pthread_getspecific(current_key());
+    return value != frame_of(value);
+}
+
+// GUESS: hiding the updates changes what reads record, not whether the thread is updating.
 const bool OAG::Graph::thread_is_updating() const OAG_NOEXCEPT {
     for (void *value = pthread_getspecific(current_key()); value != nullptr;) {
         auto *scope = static_cast<const UpdateScope *>(frame_of(value));

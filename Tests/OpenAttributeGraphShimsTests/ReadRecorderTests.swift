@@ -31,6 +31,17 @@ private struct ChangedRule: StatefulRule {
     }
 }
 
+private struct HiddenOutputRule: StatefulRule {
+    typealias Value = Int
+
+    @Attribute var source: Int
+
+    mutating func updateValue() {
+        let read = source
+        Graph.withoutUpdate { value = read }
+    }
+}
+
 private struct Proxy {
     var owner: AnyAttribute
     var size: Attribute<Int>
@@ -175,6 +186,77 @@ struct ReadRecorderTests {
             #expect(owner.value == 2)
             #expect(reader.value == 2)
             #expect(log.child == 1)
+        }
+        withExtendedLifetime(graph) {}
+    }
+
+    @Test
+    func aReadInsideWithoutUpdateIsNoInput() {
+        let graph = Graph()
+        Subgraph(graph: graph).apply {
+            let log = Log()
+            let shown = Attribute(value: 10)
+            let hidden = Attribute(value: 1)
+            let cached = Attribute(value: 1)
+            let rule = Attribute(BodyRule {
+                log.owner += 1
+                return shown.value + Graph.withoutUpdate {
+                    hidden.value + DoubleRule(source: cached).cachedValue(owner: nil)
+                }
+            })
+            #expect(rule.value == 13)
+
+            hidden.value = 2
+            cached.value = 3
+            #expect(rule.value == 13)
+            #expect(log.owner == 1)
+
+            shown.value = 20
+            #expect(rule.value == 28)
+        }
+        withExtendedLifetime(graph) {}
+    }
+
+    @Test
+    func aReadInsideSubgraphApplyIsNoInput() {
+        let graph = Graph()
+        Subgraph(graph: graph).apply {
+            let source = Attribute(value: 1)
+            let applied = Subgraph(graph: graph)
+            let rule = Attribute(BodyRule { applied.apply { source.value } })
+            #expect(rule.value == 1)
+
+            source.value = 2
+            #expect(rule.value == 1)
+        }
+        withExtendedLifetime(graph) {}
+    }
+
+    @Test
+    func aRuleEvaluatedInsideWithoutUpdateStillRecordsItsInputs() {
+        let graph = Graph()
+        Subgraph(graph: graph).apply {
+            let source = Attribute(value: 1)
+            let inner = Attribute(BodyRule { source.value })
+            let outer = Attribute(BodyRule { Graph.withoutUpdate { inner.value } })
+            #expect(outer.value == 1)
+
+            source.value = 2
+            #expect(inner.value == 2)
+        }
+        withExtendedLifetime(graph) {}
+    }
+
+    @Test
+    func anOutputSetInsideWithoutUpdateIsKept() {
+        let graph = Graph()
+        Subgraph(graph: graph).apply {
+            let source = Attribute(value: 1)
+            let rule = Attribute(HiddenOutputRule(source: source))
+            #expect(rule.value == 1)
+
+            source.value = 2
+            #expect(rule.value == 2)
         }
         withExtendedLifetime(graph) {}
     }
