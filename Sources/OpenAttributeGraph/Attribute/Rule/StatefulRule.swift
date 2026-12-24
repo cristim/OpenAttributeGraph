@@ -58,7 +58,7 @@ extension StatefulRule {
         guard let initialValue else {
             return
         }
-        withValuePointer(to: initialValue) { value in
+        withUnsafePointer(to: initialValue) { value in
             Graph.setOutputValue(value)
         }
     }

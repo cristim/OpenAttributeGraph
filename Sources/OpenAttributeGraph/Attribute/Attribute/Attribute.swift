@@ -82,7 +82,7 @@ public struct Attribute<Value> {
     /// - Parameter value: The initial value for the attribute
     public init(value: Value) {
         self = withValuePointer(to: value) { valuePointer in
-            withValuePointer(to: External<Value>()) { bodyPointer in
+            withUnsafePointer(to: External<Value>()) { bodyPointer in
                 Attribute(body: bodyPointer, value: valuePointer, flags: .external) {
                     External<Value>._update
                 }
@@ -91,7 +91,7 @@ public struct Attribute<Value> {
     }
 
     public init(type _: Value.Type) {
-        self = withValuePointer(to: External<Value>()) { bodyPointer in
+        self = withUnsafePointer(to: External<Value>()) { bodyPointer in
             Attribute(body: bodyPointer, value: nil, flags: .external) {
                 External<Value>._update
             }
@@ -239,7 +239,7 @@ public struct Attribute<Value> {
     }
 
     public func setValue(_ value: Value) -> Bool {
-        withValuePointer(to: value) { valuePointer in
+        withUnsafePointer(to: value) { valuePointer in
             OAGGraphSetValue(identifier, valuePointer: valuePointer)
         }
     }
@@ -286,13 +286,13 @@ extension Attribute: CustomStringConvertible {
 
 extension Attribute {
     public init<R: Rule>(_ rule: R) where R.Value == Value {
-        self = withValuePointer(to: rule) { pointer in
+        self = withUnsafePointer(to: rule) { pointer in
             Attribute(body: pointer, value: nil, flags: R.flags) { R._update }
         }
     }
 
     public init<R: StatefulRule>(_ rule: R) where R.Value == Value {
-        self = withValuePointer(to: rule) { pointer in
+        self = withUnsafePointer(to: rule) { pointer in
             Attribute(body: pointer, value: nil, flags: R.flags) { R._update }
         }
     }

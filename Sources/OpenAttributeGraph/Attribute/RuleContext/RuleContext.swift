@@ -47,7 +47,7 @@ public struct RuleContext<Value>: Equatable {
             Graph.outputValue()!
         }
         nonmutating set {
-            withValuePointer(to: newValue) { value in
+            withUnsafePointer(to: newValue) { value in
                 Graph.setOutputValue(value)
             }
         }

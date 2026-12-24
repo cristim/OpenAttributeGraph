@@ -17,6 +17,15 @@ private struct EmptyStatefulRule: StatefulRule {
     mutating func updateValue() { value = () }
 }
 
+/// Sets its output as OpenSwiftUI does for a view's body, with the address Swift gives.
+private struct EmptyOutputRule: StatefulRule {
+    typealias Value = Void
+
+    mutating func updateValue() {
+        withUnsafePointer(to: ()) { Graph.setOutputValue($0) }
+    }
+}
+
 /// A type without data has no address of its own, and the graph takes a null pointer as "no value".
 @MainActor
 @Suite(.enabled(if: attributeGraphVendor == .oag))
@@ -50,5 +59,6 @@ struct EmptyValueTests {
     func aRuleWithoutDataProducesItsEmptyValue() {
         #expect(count { Attribute(EmptyRule()) } == 100)
         #expect(count { Attribute(EmptyStatefulRule()) } == 100)
+        #expect(count { Attribute(EmptyOutputRule()) } == 100)
     }
 }

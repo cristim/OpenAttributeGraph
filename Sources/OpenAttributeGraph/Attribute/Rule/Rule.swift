@@ -66,7 +66,7 @@ extension Rule {
         let rule = pointer.assumingMemoryBound(to: Self.self)
         let value = rule.pointee.value
         // Verified for 5.0.77
-        withValuePointer(to: value) { value in
+        withUnsafePointer(to: value) { value in
             Graph.setOutputValue(value)
         }
     }
@@ -76,7 +76,7 @@ extension Rule {
             return
         }
         // Verified for 5.0.77
-        withValuePointer(to: initialValue) { value in
+        withUnsafePointer(to: initialValue) { value in
             Graph.setOutputValue(value)
         }
     }
