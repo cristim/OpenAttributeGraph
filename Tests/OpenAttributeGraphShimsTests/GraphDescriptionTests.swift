@@ -27,6 +27,23 @@ private struct OuterRule: Rule {
     var value: String { inner + Graph.stackDescription(maxFrames: maxFrames) }
 }
 
+private final class FrameLog {
+    var frames: [String?] = []
+}
+
+private struct FrameRule: StatefulRule {
+    typealias Value = Int
+
+    @Attribute var first: Int
+    @Attribute var second: Int
+    let log: FrameLog
+
+    mutating func updateValue() {
+        log.frames = (0 ... 1).map { __OAGGraphCopyFrameDescription($0).map(takeDescription) }
+        value = first + second
+    }
+}
+
 /// The text of a description of the C functions, which the caller owns.
 func takeDescription(_ text: UnsafeMutablePointer<CChar>) -> String {
     defer { free(text) }
@@ -36,6 +53,33 @@ func takeDescription(_ text: UnsafeMutablePointer<CChar>) -> String {
 @MainActor
 @Suite(.enabled(if: attributeGraphVendor == .oag))
 struct GraphDescriptionTests {
+    @Test
+    func aFrameTellsWhichInputsChanged() throws {
+        let graph = Graph()
+        let subgraph = Subgraph(graph: graph)
+        let log = FrameLog()
+        var ids: [Int] = []
+        withExtendedLifetime((graph, subgraph)) {
+            subgraph.apply {
+                let first = Attribute(value: 1)
+                let second = Attribute(value: 2)
+                let rule = Attribute(FrameRule(first: first, second: second, log: log))
+                #expect(rule.value == 3)
+                first.wrappedValue = 5
+                #expect(rule.value == 7)
+                ids = [rule, first, second].map { Int($0.identifier.rawValue) }
+            }
+        }
+        #expect(log.frames.count == 2)
+        #expect(log.frames.last == .some(nil))
+        let text = try #require(log.frames.first ?? nil)
+        let frame = try #require(try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
+        let inputs = try #require(frame["inputs"] as? [[String: Any]])
+        #expect(frame["node-id"] as? Int == ids[0])
+        #expect(inputs.map { $0["id"] as? Int } == [ids[1], ids[2]])
+        #expect(inputs.map { $0["changed"] as? Bool } == [true, false])
+    }
+
     @Test
     func graphvizNamesAttributesEdgesAndValues() {
         let graph = Graph()

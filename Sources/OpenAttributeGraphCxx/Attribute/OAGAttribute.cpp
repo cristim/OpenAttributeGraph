@@ -772,7 +772,20 @@ std::vector<OAG::AttributeSnapshot> OAG::stack_snapshots() {
     pthread_mutex_lock(&attributeLock);
     for (const auto *entry = findAttribute(runningRule); entry != nullptr && entry->updating;
          entry = findAttribute(entry->reader)) {
-        result.push_back(snapshot_locked(entry, entry->data));
+        AttributeSnapshot frame = snapshot_locked(entry, entry->data);
+        frame.bodyMetadata = entry->bodyType;
+        // All it ever read, as it may not have read them yet this time. Newest first in the list.
+        for (const auto *input = attributes; input != nullptr; input = input->next) {
+            for (const auto *observer = input->observers; observer != nullptr; observer = observer->next) {
+                if (observer->owner != entry->id) continue;
+                const Seen &seen = observer->known;
+                // GUESS: an input that is stale and not evaluated yet counts as unchanged.
+                const uint64_t before = seen.update == entry->update ? seen.previousGeneration : seen.generation;
+                frame.inputs.insert(frame.inputs.begin(), observer->readAs);
+                frame.changed.insert(frame.changed.begin(), before != input->generation);
+            }
+        }
+        result.push_back(std::move(frame));
     }
     unlock_attributes();
     return result;

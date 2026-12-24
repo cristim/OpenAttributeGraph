@@ -63,6 +63,12 @@ OAG_EXPORT
 OAG_REFINED_FOR_SWIFT
 char *OAGGraphCopyStackDescription(long max_frames);
 
+// The rule being evaluated on this thread, `index` rules out from the innermost, and its inputs, as JSON. Null beyond the
+// outermost one.
+OAG_EXPORT
+OAG_REFINED_FOR_SWIFT
+char *_Nullable OAGGraphCopyFrameDescription(size_t index);
+
 OAG_EXPORT
 OAG_REFINED_FOR_SWIFT
 _Nullable CFTypeRef OAGGraphDescription(_Nullable OAGGraphRef graph, CFDictionaryRef options) OAG_SWIFT_NAME(OAGGraphRef.description(_:options:));

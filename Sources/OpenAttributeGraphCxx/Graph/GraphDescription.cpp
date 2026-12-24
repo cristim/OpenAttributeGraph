@@ -125,6 +125,23 @@ char *OAG::copy_json_description(const Graph *graph, bool includeValues, size_t 
     return strdup(out.c_str());
 }
 
+char *OAG::copy_frame_description(size_t index, const void **bodyMetadata) {
+    const auto frames = stack_snapshots();
+    if (index >= frames.size()) return nullptr;
+    const AttributeSnapshot &frame = frames[index];
+    if (bodyMetadata != nullptr) *bodyMetadata = frame.bodyMetadata;
+    std::string inputs;
+    for (size_t input = 0; input < frame.inputs.size(); ++input) {
+        inputs += (inputs.empty() ? "{\"id\":" : ",{\"id\":") + number(frame.inputs[input]) + ",\"changed\":" +
+            (frame.changed[input] ? "true}" : "false}");
+    }
+    return strdup(("{\"node-id\":" + number(frame.id) + ",\"inputs\":[" + inputs + "]}").c_str());
+}
+
+char *OAGGraphCopyFrameDescription(size_t index) {
+    return OAG::copy_frame_description(index, nullptr);
+}
+
 char *OAGGraphCopyDotDescription(OAGGraphRef graph, bool include_values, size_t truncation_limit) {
     return OAG::copy_dot_description(described_graph(graph), include_values, truncation_limit);
 }

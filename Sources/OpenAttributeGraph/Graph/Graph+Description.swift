@@ -44,3 +44,10 @@ func OAGSwiftCopyValueDescription(_ type: UnsafeRawPointer, _ value: UnsafeRawPo
     let metadata = Metadata(rawValue: type.assumingMemoryBound(to: _Metadata.self))
     return strdup(_openExistential(metadata.type, do: describe))
 }
+
+// For the "self-type" of a "stack/frame" description, which casts it to a type again.
+@_cdecl("OAGSwiftCopyTypeObject")
+func OAGSwiftCopyTypeObject(_ type: UnsafeRawPointer) -> UnsafeMutableRawPointer {
+    let metadata = Metadata(rawValue: type.assumingMemoryBound(to: _Metadata.self))
+    return Unmanaged.passRetained(metadata.type as AnyObject).toOpaque()
+}

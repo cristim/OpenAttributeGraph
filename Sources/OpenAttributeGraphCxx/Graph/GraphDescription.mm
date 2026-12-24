@@ -18,6 +18,9 @@ const CFStringRef OAGDescriptionIncludeValues = CFSTR("include-values");
 const CFStringRef OAGDescriptionTruncationLimit = CFSTR("truncation-limit");
 const CFStringRef OAGDescriptionMaxFrames = CFSTR("max-frames");
 
+// Implemented in Swift: the type as an object that casts back to it, retained.
+extern "C" void *OAGSwiftCopyTypeObject(const void *type);
+
 CFTypeRef OAGGraphDescription(OAGGraphRef graph, CFDictionaryRef options) {
     if (graph == nullptr) {
         return OAG::Graph::description(nullptr, (__bridge NSDictionary*)options);
@@ -40,12 +43,19 @@ CFTypeRef OAG::Graph::description(const Graph * _Nullable graph, NSDictionary* d
     NSString *format = dic[(__bridge NSString *)OAGDescriptionFormat];
     const bool includeValues = [dic[(__bridge NSString *)OAGDescriptionIncludeValues] boolValue];
     const size_t limit = [dic[(__bridge NSString *)OAGDescriptionTruncationLimit] unsignedLongValue];
+    // SwiftUI asks for this to say which properties of a view changed. GUESS: the meaning of its entries.
+    if ([format isEqualToString:@"stack/frame"]) {
+        const void *type = nullptr;
+        char *frame = copy_frame_description([dic[@"frame_index"] unsignedLongValue], &type);
+        if (frame == nullptr) return NULL;
+        NSData *data = [NSData dataWithBytesNoCopy:frame length:strlen(frame) freeWhenDone:YES];
+        NSMutableDictionary *dictionary =
+            [NSJSONSerialization JSONObjectWithData:data options:NSJSONReadingMutableContainers error:nil];
+        if (type != nullptr) dictionary[@"self-type"] = (__bridge id)CFAutorelease(OAGSwiftCopyTypeObject(type));
+        return dictionary != nil ? CFAutorelease(CFRetain((__bridge CFTypeRef)dictionary)) : NULL;
+    }
     char *text = nullptr;
-    if ([format isEqualToString:@"stack/text"]) {
-        // GUESS: this format, which is where maxFrames applies.
-        NSNumber *frames = dic[(__bridge NSString *)OAGDescriptionMaxFrames];
-        text = OAGGraphCopyStackDescription(frames != nil ? frames.longValue : LONG_MAX);
-    } else if ([format isEqualToString:(__bridge NSString *)OAGDescriptionFormatDictionary]) {
+    if ([format isEqualToString:(__bridge NSString *)OAGDescriptionFormatDictionary]) {
         text = copy_json_description(graph, includeValues, limit);
     } else if (graph != nullptr && [format isEqualToString:(__bridge NSString *)OAGDescriptionFormatDot]) {
         text = copy_dot_description(graph, includeValues, limit);

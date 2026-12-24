@@ -25,6 +25,9 @@ struct AttributeSnapshot {
     // The source of an offset or indirect attribute, else OAGAttributeNil.
     OAGAttribute source;
     std::vector<OAGAttribute> inputs;
+    // Of the frames of a stack only: the rule's body type, and for each input whether it changed for the rule.
+    const void *_Nullable bodyMetadata;
+    std::vector<bool> changed;
 };
 
 // The attributes of `graph`, or of all graphs for null, in creation order. A nonzero `valueLimit` also describes the
@@ -38,6 +41,7 @@ std::vector<AttributeSnapshot> stack_snapshots();
 const Graph *_Nullable attribute_graph(OAGAttribute attribute);
 
 // Implemented with the descriptions (GraphDescription.cpp); as the C functions of the same names.
+char *_Nullable copy_frame_description(size_t index, const void *_Nullable *_Nullable bodyMetadata);
 char *copy_dot_description(const Graph *_Nullable graph, bool includeValues, size_t valueLimit);
 char *copy_json_description(const Graph *_Nullable graph, bool includeValues, size_t valueLimit);
 } /* OAG */
