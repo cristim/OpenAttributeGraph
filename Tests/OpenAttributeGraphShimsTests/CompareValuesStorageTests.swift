@@ -236,7 +236,7 @@ struct CompareValuesStorageTests {
             var value: Int
             static func == (_: Self, _: Self) -> Bool { true }
         }
-        let descriptor = Metadata(Target.self).__nominalDescriptor!
+        let descriptor = Metadata(Target.self).nominalDescriptor!
         __OAGOverrideComparisonForTypeDescriptor(
             UnsafeMutableRawPointer(mutating: descriptor), ComparisonMode(rawValue: 9)!
         )
