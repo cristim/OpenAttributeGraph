@@ -156,6 +156,21 @@ StoredAttribute *findAttribute(OAGAttribute id) {
     return nullptr;
 }
 
+// Called with attributeLock held. The attribute that an offset or indirect one stands for, or the attribute itself.
+StoredAttribute *resolve_locked(OAGAttribute id) {
+    auto *entry = findAttribute(id);
+    while (entry != nullptr && entry->parent != OAGAttributeNil) entry = findAttribute(entry->parent);
+    return entry;
+}
+
+// Called with attributeLock held. True if reading `id` goes through `via`.
+bool reads_through_locked(OAGAttribute id, OAGAttribute via) {
+    for (auto *entry = findAttribute(id); entry != nullptr; entry = findAttribute(entry->parent)) {
+        if (entry->id == via) return true;
+    }
+    return false;
+}
+
 // A value taken out of an attribute to be destroyed once attributeLock is released: destroying a value can run
 // arbitrary deinitializers (releasing a Swift object whose deinit invalidates a subgraph, for one), and those use the
 // graph, so they must not run under the lock.
@@ -217,6 +232,48 @@ void invalidateObservers(StoredAttribute *source) {
     }
 }
 
+// Called with attributeLock held. Gives an indirect attribute another source: the rules that read through it are
+// stale, and what they read counts as changed.
+void set_source_locked(StoredAttribute *indirect, OAGAttribute source) {
+    StoredAttribute *before = resolve_locked(indirect->parent);
+    indirect->parent = source;
+    if (before == nullptr) return;
+    StoredAttribute *after = resolve_locked(source);
+    if (after == nullptr) after = before;
+    std::vector<ObservedGeneration *> moved;
+    for (auto **cursor = &before->observers; *cursor != nullptr;) {
+        auto *observer = *cursor;
+        if (!reads_through_locked(observer->readAs, indirect->id)) {
+            cursor = &observer->next;
+            continue;
+        }
+        *cursor = observer->next;
+        moved.push_back(observer);
+    }
+    for (auto *observer : moved) {
+        auto *target = findOrAddObserver(after, observer->owner, observer->readAs);
+        ObservedGeneration *next = target->next;
+        const bool explicitInput = target->explicitInput || observer->explicitInput;
+        *target = *observer;
+        target->next = next;
+        target->explicitInput = explicitInput;
+        // No attribute reaches this generation.
+        target->generation = UINT64_MAX;
+        if (auto *rule = findAttribute(observer->owner); rule != nullptr && !rule->updating) {
+            rule->needsEvaluation = true;
+            invalidateObservers(rule);
+        }
+        delete observer;
+    }
+}
+
+// Called without attributeLock. Tells the host of `graph` about an attribute invalidated outside an update.
+void notify_invalidation(OAGGraphRef graph, OAGAttribute attribute) {
+    if (graph != nullptr && !graph->context.isInvalid() && updatingAttribute == OAGAttributeNil) {
+        graph->context.notify_invalidation(attribute);
+    }
+}
+
 // Called with attributeLock held. True if the next read of the attribute runs its rule.
 bool is_stale_locked(const StoredAttribute *entry) {
     return (!entry->hasValue || entry->needsEvaluation) && entry->ruleIndex != 0 && entry->body != nullptr &&
@@ -274,6 +331,12 @@ void destroy_invalidated_locked(OAGAttribute keep) {
             continue;
         }
         destructionPending = false;
+        // An indirect attribute that outlives its source reads its original one again, as a detached one does.
+        for (auto *entry = attributes; entry != nullptr; entry = entry->next) {
+            if (entry->defaultSource == OAGAttributeNil || entry->subgraphInvalid) continue;
+            auto *source = findAttribute(entry->parent);
+            if (source != nullptr && source->subgraphInvalid) set_source_locked(entry, entry->defaultSource);
+        }
         std::unordered_set<OAGAttribute> removed;
         for (auto **cursor = &attributes; *cursor != nullptr;) {
             auto *entry = *cursor;
@@ -296,10 +359,6 @@ void destroy_invalidated_locked(OAGAttribute keep) {
                 }
                 *cursor = observer->next;
                 delete observer;
-            }
-            // An indirect attribute that outlives its source reads its original one again, as a detached one does.
-            if (entry->defaultSource != OAGAttributeNil && removed.count(entry->parent) != 0) {
-                entry->parent = entry->defaultSource;
             }
         }
         pthread_mutex_unlock(&attributeLock);
@@ -637,9 +696,7 @@ void OAGGraphMutateAttribute(OAGAttribute attribute,
         const OAGGraphRef graph = entry->graph;
         pthread_mutex_unlock(&attributeLock);
         taken.destroy();
-        if (graph != nullptr && !graph->context.isInvalid() && updatingAttribute == OAGAttributeNil) {
-            graph->context.notify_invalidation(attribute);
-        }
+        notify_invalidation(graph, attribute);
     }
 }
 
@@ -667,14 +724,24 @@ OAGAttribute OAGGraphGetIndirectAttribute(OAGAttribute attribute) {
 }
 
 void OAGGraphSetIndirectAttribute(OAGAttribute attribute1, OAGAttribute attribute2) {
+    // The invalidation callback looks the attribute up.
+    const OAG::AttributeUse use;
+    OAGGraphRef graph = nullptr;
     pthread_mutex_lock(&attributeLock);
     auto *entry = findAttribute(attribute1);
     if (entry != nullptr && entry->storage == nullptr) {
         // A detached indirect attribute reads its original source. SwiftUI uses
         // that source for default layout and preference values between children.
-        entry->parent = attribute2 == OAGAttributeNil ? entry->defaultSource : attribute2;
+        const OAGAttribute source = attribute2 == OAGAttributeNil ? entry->defaultSource : attribute2;
+        // A source that reads through the attribute itself would never end.
+        if (source != entry->parent && !reads_through_locked(source, attribute1)) {
+            set_source_locked(entry, source);
+            auto *resolved = resolve_locked(attribute1);
+            graph = resolved != nullptr ? resolved->graph : nullptr;
+        }
     }
     pthread_mutex_unlock(&attributeLock);
+    notify_invalidation(graph, attribute1);
 }
 
 namespace {
@@ -973,9 +1040,7 @@ void OAGGraphInvalidateValue(OAGAttribute attribute) {
     const OAGGraphRef graph = entry->graph;
     pthread_mutex_unlock(&attributeLock);
     taken.destroy();
-    if (graph != nullptr && !graph->context.isInvalid() && updatingAttribute == OAGAttributeNil) {
-        graph->context.notify_invalidation(attribute);
-    }
+    notify_invalidation(graph, attribute);
 }
 
 void OAGGraphVerifyType(OAGAttribute attribute, OAGTypeID type) {
