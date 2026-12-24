@@ -277,3 +277,17 @@ void OAGGraphEndDeferringSubgraphInvalidation(OAGGraphRef graph, bool was_deferr
     while (count != 0 && !deferrals.compare_exchange_weak(count, count - 1)) {}
     if (count != 0) OAGAttributesEndUse(OAGAttributeNil);
 }
+
+#if OAG_TARGET_OS_DARWIN
+malloc_zone_t *OAGGraphExternalMallocZone(void) {
+    return malloc_default_zone();
+}
+
+malloc_zone_t *OAGGraphVMRegionMallocZone(void) {
+    return malloc_default_zone();
+}
+
+malloc_zone_t *OAGMallocZoneGetCurrentSwiftMetadata(void) {
+    return malloc_default_zone();
+}
+#endif

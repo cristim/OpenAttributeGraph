@@ -8,6 +8,9 @@
 #include <OpenAttributeGraph/OAGBase.h>
 #include <OpenAttributeGraph/Private/CFRuntime.h>
 #include <OpenAttributeGraph/OAGGraphCounterQueryType.h>
+#if OAG_TARGET_OS_DARWIN
+#include <malloc/malloc.h>
+#endif
 
 // Note: Place all structure declaration in a single place to avoid header cycle dependency
 
@@ -174,6 +177,22 @@ bool OAGGraphBeginDeferringSubgraphInvalidation(OAGGraphRef graph) OAG_SWIFT_NAM
 OAG_EXPORT
 OAG_REFINED_FOR_SWIFT
 void OAGGraphEndDeferringSubgraphInvalidation(OAGGraphRef graph, bool was_deferring) OAG_SWIFT_NAME(OAGGraphRef.endDeferringSubgraphInvalidation(self:wasDeferring:));
+
+#if OAG_TARGET_OS_DARWIN
+// GUESS: the signatures. Values come from plain malloc, so each of these is the default zone: none is made for external
+// memory, for the value region (which is mapped, not allocated from a zone) or for Swift metadata.
+OAG_EXPORT
+OAG_REFINED_FOR_SWIFT
+malloc_zone_t *OAGGraphExternalMallocZone(void);
+
+OAG_EXPORT
+OAG_REFINED_FOR_SWIFT
+malloc_zone_t *OAGGraphVMRegionMallocZone(void);
+
+OAG_EXPORT
+OAG_REFINED_FOR_SWIFT
+malloc_zone_t *OAGMallocZoneGetCurrentSwiftMetadata(void);
+#endif
 
 OAG_EXTERN_C_END
 
