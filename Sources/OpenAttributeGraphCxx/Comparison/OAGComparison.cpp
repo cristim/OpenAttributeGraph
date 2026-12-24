@@ -16,10 +16,6 @@
 using OAG::swift::field;
 using OAG::swift::metadata;
 
-extern "C" OAG_SWIFT_CC(swift)
-const Metadata *swift_getTypeByMangledNameInContext(const char *name, size_t length, const void *context,
-                                                    const void *const *generic_args);
-
 #define OAG_STRINGIFY_(x) #x
 #define OAG_STRINGIFY(x) OAG_STRINGIFY_(x)
 extern "C" const char equatable_descriptor __asm__(OAG_STRINGIFY(__USER_LABEL_PREFIX__) "$sSQMp");
@@ -40,6 +36,7 @@ struct Layout {
     const metadata *type;
     OAGComparisonMode mode;
     const WitnessTable *equatable = nullptr;
+    std::vector<uintptr_t> isolation;     // Equatable: the execution context of an isolated conformance
     std::vector<Item> items;              // Fields
     std::vector<field> cases;             // Enum: the payload cases
     std::vector<const Layout *> payloads; // Enum: nullptr for indirect and unresolved payloads
@@ -107,6 +104,11 @@ bool compare(const Layout &layout, const unsigned char *lhs, const unsigned char
     case Layout::Kind::Bytes:
         return std::memcmp(lhs, rhs, type->vw_size()) == 0;
     case Layout::Kind::Equatable: {
+        if (!layout.isolation.empty() &&
+            !swift_isInConformanceExecutionContext(
+                type, reinterpret_cast<const ConformanceExecutionContext *>(layout.isolation.data()))) {
+            return std::memcmp(lhs, rhs, type->vw_size()) == 0;
+        }
         // The `==` requirement follows the conformance descriptor in the witness table.
         typedef uint8_t (*Equals)(const void *, const void *, OAG_SWIFT_CONTEXT const Metadata *, const Metadata *,
                                   const WitnessTable *) OAG_SWIFT_CC(swift);
@@ -167,7 +169,7 @@ bool compare(const Layout &layout, const unsigned char *lhs, const unsigned char
     }
 }
 
-// Their `==` is a comparison of bytes.
+// Their `==` compares bytes, and skipping it lets adjacent integer fields merge into one memcmp.
 bool is_integer(const metadata *type) {
     static const auto integers = [] {
         std::vector<const Metadata *> types;
@@ -200,17 +202,30 @@ void build_fields(Layout &layout, const std::vector<field> &fields) {
     layout.kind = plain ? Layout::Kind::Bytes : Layout::Kind::Fields;
 }
 
+bool find_equatable(Layout &layout) {
+    std::vector<uintptr_t> context((swift_ConformanceExecutionContextSize + sizeof(uintptr_t) - 1) / sizeof(uintptr_t));
+    layout.equatable = swift_conformsToProtocolWithExecutionContext(
+        layout.type, reinterpret_cast<const ProtocolDescriptor *>(&equatable_descriptor),
+        reinterpret_cast<ConformanceExecutionContext *>(context.data()));
+    // The context of a nonisolated conformance stays zero.
+    if (std::any_of(context.begin(), context.end(), [](uintptr_t word) { return word != 0; })) {
+        layout.isolation = std::move(context);
+    }
+    return layout.equatable != nullptr;
+}
+
 void build(Layout &layout) {
     const metadata *type = layout.type;
     auto mode = layout.mode;
+    // Reflection records a noncopyable field as (), and an enum payload cannot be copied to be projected.
+    if (!type->getValueWitnesses()->flags.isCopyable()) {
+        return;
+    }
     if (mode == OAGComparisonModeEquatableAlways ||
         (mode == OAGComparisonModeEquatableUnlessPOD && !type->getValueWitnesses()->isPOD())) {
-        if (!is_integer(type)) {
-            layout.equatable = swift_conformsToProtocol(type, &equatable_descriptor);
-            if (layout.equatable != nullptr) {
-                layout.kind = Layout::Kind::Equatable;
-                return;
-            }
+        if (!is_integer(type) && find_equatable(layout)) {
+            layout.kind = Layout::Kind::Equatable;
+            return;
         }
     }
 
@@ -266,23 +281,23 @@ const Layout *layout_for(const metadata *type, OAGComparisonMode mode) {
     Cache &cache = Cache::shared();
     uintptr_t key = reinterpret_cast<uintptr_t>(type) | mode;
     while (true) {
-        auto layout = new Layout();
-        layout->type = type;
-        layout->mode = mode;
         uint64_t generation;
+        auto effective_mode = mode;
         {
             std::shared_lock lock(cache.mutex);
             if (auto found = cache.layouts.find(key); found != cache.layouts.end()) {
-                delete layout;
                 return found->second;
             }
             generation = cache.generation;
             if (auto descriptor = type->descriptor()) {
                 if (auto found = cache.overrides.find(descriptor); found != cache.overrides.end()) {
-                    layout->mode = found->second;
+                    effective_mode = found->second;
                 }
             }
         }
+        auto layout = new Layout();
+        layout->type = type;
+        layout->mode = effective_mode;
         // Built unlocked: it recurses and calls into the runtime.
         build(*layout);
         std::unique_lock lock(cache.mutex);
@@ -297,10 +312,14 @@ const Layout *layout_for(const metadata *type, OAGComparisonMode mode) {
     }
 }
 
+// Modes above the last one mean the last one.
+OAGComparisonMode clamped_mode(uint32_t mode) {
+    return OAGComparisonMode(std::min<uint32_t>(mode, OAGComparisonModeEquatableAlways));
+}
+
 const Layout *layout_for(OAGTypeID type_id, OAGComparisonOptions options) {
-    auto mode = std::min<uint32_t>(options & OAGComparisonOptionsComparisonModeMask,
-                                   OAGComparisonModeEquatableAlways);
-    return layout_for(reinterpret_cast<const metadata *>(type_id), OAGComparisonMode(mode));
+    return layout_for(reinterpret_cast<const metadata *>(type_id),
+                      clamped_mode(options & OAGComparisonOptionsComparisonModeMask));
 }
 
 } // namespace
@@ -336,7 +355,7 @@ const unsigned char *_Nullable OAGPrefetchCompareValues(OAGTypeID type_id,
 void OAGOverrideComparisonForTypeDescriptor(void *descriptor, OAGComparisonMode mode) {
     Cache &cache = Cache::shared();
     std::unique_lock lock(cache.mutex);
-    cache.overrides[descriptor] = mode;
+    cache.overrides[descriptor] = clamped_mode(mode);
     // Old layouts may be in use, so they are dropped from the cache but not freed.
     cache.layouts.clear();
     ++cache.generation;

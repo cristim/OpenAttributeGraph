@@ -15,13 +15,17 @@
 #include <vector>
 using namespace swift;
 
+extern "C" OAG_SWIFT_CC(swift)
+const Metadata *swift_getTypeByMangledNameInContext(const char *name, size_t length, const void *context,
+                                                    const void *const *generic_args);
+
 namespace OAG {
 namespace swift {
 class metadata;
 
 /// A stored property, a tuple element or the payload of an enum case.
 struct field {
-    const metadata *type; // nullptr: an enum payload whose type cannot be resolved
+    const metadata *type; // nullptr: an enum payload whose type cannot be resolved or read
     size_t offset;
     bool indirect; // the enum payload is in a box
     bool strong;   // false for weak, unowned and unmanaged storage

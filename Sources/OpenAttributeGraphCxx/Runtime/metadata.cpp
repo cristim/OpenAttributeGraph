@@ -13,20 +13,20 @@
 using OAG::swift::field;
 using OAG::swift::metadata;
 
-extern "C" OAG_SWIFT_CC(swift)
-const Metadata *swift_getTypeByMangledNameInContext(const char *name, size_t length, const void *context,
-                                                    const void *const *generic_args);
-
 namespace {
 
 // Symbolic references embed offsets that may contain zero bytes, so strlen is not enough.
-size_t mangled_name_length(const char *name) {
+// `literal` is set to the start of the characters after the last one.
+size_t mangled_name_length(const char *name, const char *&literal) {
     const char *end = name;
+    literal = name;
     while (*end != '\0') {
         if (*end >= 0x01 && *end <= 0x17) {
             end += 1 + sizeof(int32_t);
+            literal = end;
         } else if (*end >= 0x18 && *end <= 0x1f) {
             end += 1 + sizeof(void *);
+            literal = end;
         } else {
             ++end;
         }
@@ -41,6 +41,31 @@ bool is_imported(const TargetContextDescriptor<InProcess> *context) {
     }
     return context == nullptr ||
         std::strcmp(static_cast<const TargetModuleContextDescriptor<InProcess> *>(context)->Name.get(), "__C") == 0;
+}
+
+// Struct fields, enum payloads and the tuples and optionals in them store a concrete metatype in no bytes, but the
+// metadata of those types counts a pointer for it.
+bool contains_metatype(const Metadata *type) {
+    switch (type->getKind()) {
+        case MetadataKind::Metatype:
+            return true;
+        case MetadataKind::Optional: {
+            auto optional = static_cast<const EnumMetadata *>(type);
+            auto words = reinterpret_cast<const Metadata *const *>(type);
+            return contains_metatype(words[optional->getDescription()->getGenericArgumentOffset()]);
+        }
+        case MetadataKind::Tuple: {
+            auto tuple = static_cast<const TupleTypeMetadata *>(type);
+            for (size_t i = 0; i < tuple->NumElements; ++i) {
+                if (contains_metatype(tuple->getElement(i).Type)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        default:
+            return false;
+    }
 }
 
 } // namespace
@@ -82,23 +107,37 @@ bool metadata::read_fields(std::vector<field> &fields) const {
         }
     }
 
-    auto generic_args = reinterpret_cast<const void *const *>(getGenericArgs());
+    // Not getGenericArgs(), which needs a function that libswiftCore does not export.
+    const void *const *generic_args = nullptr;
+    if (context->isGeneric()) {
+        int32_t offset = is_struct
+            ? static_cast<const TargetStructDescriptor<InProcess> *>(context)->getGenericArgumentOffset()
+            : static_cast<const TargetEnumDescriptor<InProcess> *>(context)->getGenericArgumentOffset();
+        generic_args = reinterpret_cast<const void *const *>(getType()) + offset;
+    }
     for (size_t i = 0; i < count; ++i) {
         auto &record = records->getFields()[i];
         const Metadata *type = nullptr;
         bool strong = true;
         if (record.hasMangledTypeName()) {
             const char *name = record.MangledTypeName.get();
-            size_t length = mangled_name_length(name);
+            const char *literal;
+            size_t length = mangled_name_length(name, literal);
             type = swift_getTypeByMangledNameInContext(name, length, context, generic_args);
             // Xw, Xo and Xu: weak, unowned and unmanaged storage of the named type
-            strong = !(length >= 2 && name[length - 2] == 'X' && std::strchr("wou", name[length - 1]));
+            const char *end = name + length;
+            strong = !(end - literal >= 2 && end[-2] == 'X' && (end[-1] == 'w' || end[-1] == 'o' || end[-1] == 'u'));
+        }
+        size_t offset = is_struct ? offsets[i] : 0;
+        // The bounds check is for any other type that is stored smaller than its metadata says.
+        if (type != nullptr &&
+            (contains_metatype(type) || (!record.isIndirectCase() && offset + type->vw_size() > vw_size()))) {
+            type = nullptr;
         }
         if (type == nullptr && is_struct) {
             return false;
         }
-        fields.push_back({static_cast<const metadata *>(type), is_struct ? offsets[i] : 0,
-                          record.isIndirectCase(), strong});
+        fields.push_back({static_cast<const metadata *>(type), offset, record.isIndirectCase(), strong});
     }
     return true;
 }
