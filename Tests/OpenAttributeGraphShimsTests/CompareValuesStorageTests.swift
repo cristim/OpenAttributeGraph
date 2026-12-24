@@ -45,6 +45,22 @@ private struct GenericHolder<T>: ~Copyable {
     var held: NonCopyable
 }
 
+private struct CountedHolder<T>: ~Copyable {
+    var value: T
+    var held: Int
+    let counter: Counter
+    deinit { counter.deinits += 1 }
+}
+
+/// Generic, so that the metadata of the holder is made at run time.
+@inline(never)
+private func compareCountedResults<T>(_ value: T, held lhs: Int, _ rhs: Int, counter: Counter) -> Bool {
+    compareNonCopyable(
+        Result<CountedHolder<T>, any Error>.success(CountedHolder(value: value, held: lhs, counter: counter)),
+        .success(CountedHolder(value: value, held: rhs, counter: counter))
+    )
+}
+
 private struct LenientValue: Equatable {
     var value: Int
     static func == (_: Self, _: Self) -> Bool { true }
@@ -166,6 +182,33 @@ struct CompareValuesStorageTests {
             ),
         ]
         #expect(results == [true, false, true, false])
+    }
+
+    /// Types that are not copyable because of an argument, or whose arguments are not read.
+    @Test
+    func nonCopyableArguments() {
+        let counter = Counter()
+        let results = [
+            compareCountedResults(1, held: 1, 1, counter: counter), compareCountedResults(1, held: 1, 2, counter: counter),
+        ]
+        #expect(results == [true, false])
+        #expect(counter.deinits == 4)
+        #if os(Linux)
+        // The unused words of an existential are not set, so only a difference is certain.
+        let existential = compareNonCopyable(
+            Result<any ~Copyable, any Error>.success(NonCopyable(value: 1)), .success(NonCopyable(value: 2))
+        )
+        #expect(!existential)
+        let arrays = [
+            compareNonCopyable(
+                InlineArray<2, NonCopyable> { NonCopyable(value: $0) }, InlineArray<2, NonCopyable> { NonCopyable(value: $0) }
+            ),
+            compareNonCopyable(
+                InlineArray<2, NonCopyable> { NonCopyable(value: $0) }, InlineArray<2, NonCopyable> { NonCopyable(value: $0 + 1) }
+            ),
+        ]
+        #expect(arrays == [true, false])
+        #endif
     }
 
     /// Copyable generics are still read field by field, so the nested lenient `==` applies.
