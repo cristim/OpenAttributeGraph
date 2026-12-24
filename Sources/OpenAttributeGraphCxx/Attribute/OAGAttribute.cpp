@@ -1040,11 +1040,13 @@ bool OAGGraphHasValue(OAGAttribute attribute) {
 }
 
 void OAGGraphUpdateValue(OAGAttribute attribute) {
-    // TODO
+    // A read that records no input and hands no value out.
+    get_value(attribute, OAGAttributeNil, 0, nullptr, false);
 }
 
+// GUESS: nothing here can fetch a value in the background, so it is computed at once.
 void OAGGraphPrefetchValue(OAGAttribute attribute) {
-    // TODO
+    OAGGraphUpdateValue(attribute);
 }
 
 void OAGGraphInvalidateValue(OAGAttribute attribute) {
@@ -1066,7 +1068,15 @@ void OAGGraphInvalidateValue(OAGAttribute attribute) {
 }
 
 void OAGGraphVerifyType(OAGAttribute attribute, OAGTypeID type) {
-    // TODO
+    pthread_mutex_lock(&attributeLock);
+    auto *entry = findAttribute(attribute);
+    // An indirect attribute has the type of its source.
+    while (entry != nullptr && entry->defaultSource != OAGAttributeNil) entry = findAttribute(entry->parent);
+    // GUESS: an offset attribute records no type, so it passes with any.
+    const bool matches = entry != nullptr &&
+        (entry->parent != OAGAttributeNil || reinterpret_cast<OAGTypeID>(entry->type) == type);
+    pthread_mutex_unlock(&attributeLock);
+    if (!matches) OAG::precondition_failure("attribute %u has another type", static_cast<uint32_t>(attribute));
 }
 
 OAGGraphRef OAGGraphGetAttributeGraph(OAGAttribute attribute) {

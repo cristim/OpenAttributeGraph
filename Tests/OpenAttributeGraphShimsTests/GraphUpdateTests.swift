@@ -48,4 +48,29 @@ struct GraphUpdateTests {
             #expect(second.value == 3)
         }
     }
+
+    @Test
+    func updatingAndPrefetchingRunAStaleRuleWithoutReadingIt() {
+        withGraph { _ in
+            let log = Log()
+            let rule = Attribute(PairRule(log: log))
+            rule.updateValue()
+            #expect(log.runs == 1)
+            #expect(rule.hasValue)
+            rule.updateValue()
+            #expect(log.runs == 1)
+            rule.invalidateValue()
+            IndirectAttribute(source: rule).identifier.prefetchValue()
+            #expect(log.runs == 2)
+        }
+    }
+
+    @Test
+    func validatingTheRightTypeSucceeds() {
+        withGraph { _ in
+            let source = Attribute(value: 1)
+            source.validate()
+            IndirectAttribute(source: source).projectedValue.validate()
+        }
+    }
 }
