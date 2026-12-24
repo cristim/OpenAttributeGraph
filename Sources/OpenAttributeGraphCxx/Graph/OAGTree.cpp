@@ -67,14 +67,33 @@ uintptr_t open_element_locked() {
     return 0;
 }
 
-// The latest element of the attribute that owns the subgraph, or zero.
+// The element that was begun last on this thread, or null when there is none or it is gone.
+Element *innermost_element_locked() {
+    return openElements.empty() ? nullptr : find_element(openElements.back().first);
+}
+
+// The latest element of the attribute that owns the subgraph, else the latest one it was created in, or zero.
 uintptr_t owner_element_locked(OAGSubgraphRef subgraph) {
     auto owner = owners.find(subgraph);
     if (owner == owners.end()) return 0;
+    uintptr_t container = 0;
     for (auto it = elements.rbegin(); it != elements.rend(); ++it) {
-        if (it->second.value == owner->second && it->second.subgraph != subgraph) return it->first;
+        const Element &element = it->second;
+        if (element.subgraph == subgraph) continue;
+        if (element.value == owner->second) return it->first;
+        if (container == 0 && std::binary_search(element.nodes.begin(), element.nodes.end(), owner->second)) {
+            container = it->first;
+        }
     }
-    return 0;
+    return container;
+}
+
+bool is_below_locked(uintptr_t id, uintptr_t ancestor) {
+    while (id != 0 && id != ancestor) {
+        const Element *element = find_element(id);
+        id = element != nullptr ? element->parent : 0;
+    }
+    return id == ancestor;
 }
 
 void set_parent_locked(uintptr_t id, Element &element, uintptr_t parent) {
@@ -123,12 +142,11 @@ void OAGTreeBeginElement(OAGSubgraphRef subgraph, OAGAttribute value, OAGTypeID 
 
 void OAGTreeAddValue(OAGAttribute value, OAGTypeID type, const char *key, uint32_t flags) {
     const TreeGuard guard;
-    const uintptr_t id = open_element_locked();
-    Element *element = find_element(id);
+    Element *element = innermost_element_locked();
     // GUESS: a value added outside any element has nowhere to show and is dropped.
     if (element == nullptr) return;
     const uintptr_t record = nextRecord++;
-    values.emplace(record, Value{id, type, value, key, flags});
+    values.emplace(record, Value{openElements.back().first, type, value, key, flags});
     element->values.push_back(record);
 }
 
@@ -145,7 +163,7 @@ void OAGTreeEndElement(OAGAttribute value) {
 void OAGTreeAddNode(OAGAttribute attribute) {
     if (openElements.empty()) return;
     const TreeGuard guard;
-    if (Element *element = find_element(open_element_locked())) element->nodes.push_back(attribute);
+    if (Element *element = innermost_element_locked()) element->nodes.push_back(attribute);
 }
 
 void OAGTreeSetOwner(OAGSubgraphRef subgraph, OAGAttribute owner) {
@@ -154,12 +172,14 @@ void OAGTreeSetOwner(OAGSubgraphRef subgraph, OAGAttribute owner) {
     const uintptr_t parent = owner_element_locked(subgraph);
     if (parent == 0) return;
     for (auto &[id, element] : elements) {
-        if (element.subgraph != subgraph) continue;
+        // The owner may itself lie below this subgraph.
+        if (element.subgraph != subgraph || is_below_locked(parent, id)) continue;
         const Element *current = find_element(element.parent);
         if (current == nullptr || current->subgraph != subgraph) set_parent_locked(id, element, parent);
     }
 }
 
+// GUESS: of several top elements of a subgraph the first is its root.
 OAGTreeElement OAGTreeGetRoot(OAGSubgraphRef subgraph) {
     const TreeGuard guard;
     for (const auto &[id, element] : elements) {

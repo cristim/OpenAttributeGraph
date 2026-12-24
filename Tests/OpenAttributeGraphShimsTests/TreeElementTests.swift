@@ -136,4 +136,92 @@ struct TreeElementTests {
         #expect(root.nodes.map { $0 } == [])
         withExtendedLifetime(graph) {}
     }
+
+    @Test
+    func anOwnerSetLaterTakesTheElementsUnlessItIsBelowThem() throws {
+        let graph = Graph()
+        let subgraph = Subgraph(graph: graph)
+        let other = Subgraph(graph: graph)
+        let (top, inner) = subgraph.apply { (Attribute(value: 1), Attribute(value: 2)) }
+        subgraph.apply {
+            Subgraph.beginTreeElement(value: top, flags: 0)
+            other.apply {
+                Subgraph.beginTreeElement(value: inner, flags: 0)
+                Subgraph.endTreeElement(value: inner)
+            }
+            Subgraph.endTreeElement(value: top)
+        }
+        let root = try #require(subgraph.treeRoot)
+        // Its own child: following the parents would never end.
+        subgraph.setTreeOwner(inner.identifier)
+        #expect(root.parent == nil)
+
+        let owner = other.apply { Attribute(value: 3) }
+        other.apply {
+            Subgraph.beginTreeElement(value: owner, flags: 0)
+            Subgraph.endTreeElement(value: owner)
+        }
+        subgraph.setTreeOwner(owner.identifier)
+        #expect(root.parent?.value == owner.identifier)
+        withExtendedLifetime(graph) {}
+    }
+
+    @Test
+    func anOwnerMayBeCreatedInsideAnElement() throws {
+        let graph = Graph()
+        let parent = Subgraph(graph: graph)
+        let child = Subgraph(graph: graph)
+        let owner = parent.apply { () -> Attribute<Int> in
+            let view = Attribute(value: 1)
+            Subgraph.beginTreeElement(value: view, flags: 0)
+            defer { Subgraph.endTreeElement(value: view) }
+            return Attribute(value: 2)
+        }
+        child.setTreeOwner(owner.identifier)
+        child.apply {
+            let view = Attribute(value: 3)
+            Subgraph.beginTreeElement(value: view, flags: 0)
+            Subgraph.endTreeElement(value: view)
+        }
+        let root = try #require(parent.treeRoot)
+        #expect(try #require(child.treeRoot).parent == root)
+        withExtendedLifetime(graph) {}
+    }
+
+    @Test
+    func endingAnElementEndsTheOnesInsideIt() throws {
+        let graph = Graph()
+        let subgraph = Subgraph(graph: graph)
+        subgraph.apply {
+            let outer = Attribute(value: 1)
+            let inner = Attribute(value: 2)
+            Subgraph.beginTreeElement(value: outer, flags: 0)
+            Subgraph.beginTreeElement(value: inner, flags: 0)
+            Subgraph.endTreeElement(value: outer)
+            addValue(outer, "outside")
+        }
+        let root = try #require(subgraph.treeRoot)
+        #expect(values(of: root) == [])
+        #expect(root.children.flatMap { values(of: $0) } == [])
+        withExtendedLifetime(graph) {}
+    }
+
+    @Test
+    func aValueOfAnElementThatIsGoneIsDropped() throws {
+        let graph = Graph()
+        let parent = Subgraph(graph: graph)
+        let child = Subgraph(graph: graph)
+        let (outer, inner) = parent.apply { (Attribute(value: 1), Attribute(value: 2)) }
+        parent.apply {
+            Subgraph.beginTreeElement(value: outer, flags: 0)
+            child.apply { Subgraph.beginTreeElement(value: inner, flags: 0) }
+            child.invalidate()
+            addValue(inner, "inner")
+            Subgraph.endTreeElement(value: inner)
+            addValue(outer, "outer")
+            Subgraph.endTreeElement(value: outer)
+        }
+        #expect(values(of: try #require(parent.treeRoot)) == ["outer"])
+        withExtendedLifetime(graph) {}
+    }
 }

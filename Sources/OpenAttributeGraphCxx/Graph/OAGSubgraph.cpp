@@ -126,8 +126,10 @@ CFRuntimeClass &subgraph_type_id() {
     static auto dealloc = [](const void* ptr) {
         OAGSubgraphRef storage = (OAGSubgraphRef)ptr;
         invalidate_subtree(storage);
-        // Attributes still waiting to be destroyed must not keep a pointer to it.
+        // Attributes still waiting to be destroyed must not keep a pointer to it, nor records that another thread made
+        // while it was being invalidated.
         OAGAttributesForgetSubgraph(storage);
+        OAGTreeForgetSubgraphs({storage});
         pthread_mutex_lock(&linksLock);
         links.erase(storage);
         pthread_mutex_unlock(&linksLock);
@@ -484,7 +486,8 @@ OAGTreeElement OAGSubgraphGetTreeRoot(OAGSubgraphRef cf_subgraph) {
     return OAGTreeGetRoot(cf_subgraph);
 }
 
-// GUESS: the owner is an attribute. The elements of the subgraph hang below the element of that attribute.
+// GUESS: the owner is an attribute. The elements of the subgraph hang below the element of that attribute, or below
+// the one it was created in.
 void OAGSubgraphSetTreeOwner(OAGSubgraphRef cf_subgraph, OAGAttribute owner) {
-    if (!OAGSubgraphIsInvalidated(cf_subgraph)) OAGTreeSetOwner(cf_subgraph, owner);
+    if (OAGSubgraphShouldRecordTree() && !OAGSubgraphIsInvalidated(cf_subgraph)) OAGTreeSetOwner(cf_subgraph, owner);
 }

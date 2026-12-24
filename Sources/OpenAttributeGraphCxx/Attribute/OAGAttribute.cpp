@@ -738,8 +738,9 @@ OAGAttribute OAGGraphCreateAttribute(long index, const void *body, const void * 
     attributes = entry;
     adopt_locked(entry, subgraph);
     const OAGAttribute id = entry->id;
-    pthread_mutex_unlock(&attributeLock);
+    // Before the unlock, so that a destruction cannot come first.
     OAGTreeAddNode(id);
+    pthread_mutex_unlock(&attributeLock);
     return id;
 }
 

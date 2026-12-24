@@ -74,4 +74,20 @@ struct SubgraphTreeTests {
         #expect(child.childCount == 1)
         withExtendedLifetime(graph) {}
     }
+
+    @Test
+    func movingLeavesEveryOldParentAndRefusesAnInvalidOne() {
+        let graph = Graph()
+        let parents = (0 ..< 3).map { _ in Subgraph(graph: graph) }
+        let child = Subgraph(graph: graph)
+        parents[0].addChild(child)
+        parents[1].addChild(child)
+        child.move(to: parents[2])
+        #expect(parents.map(\.childCount) == [0, 0, 1])
+
+        parents[0].invalidate()
+        child.move(to: parents[0])
+        #expect(parents[2].childCount == 1)
+        withExtendedLifetime(graph) {}
+    }
 }
