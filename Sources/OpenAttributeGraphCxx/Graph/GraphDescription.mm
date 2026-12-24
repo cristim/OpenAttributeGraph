@@ -51,7 +51,7 @@ CFTypeRef OAG::Graph::description(const Graph * _Nullable graph, NSDictionary* d
         NSData *data = [NSData dataWithBytesNoCopy:frame length:strlen(frame) freeWhenDone:YES];
         NSMutableDictionary *dictionary =
             [NSJSONSerialization JSONObjectWithData:data options:NSJSONReadingMutableContainers error:nil];
-        if (type != nullptr) dictionary[@"self-type"] = (__bridge id)CFAutorelease(OAGSwiftCopyTypeObject(type));
+        if (type != nullptr) dictionary[@"self-type"] = (__bridge ::id)CFAutorelease(OAGSwiftCopyTypeObject(type));
         return dictionary != nil ? CFAutorelease(CFRetain((__bridge CFTypeRef)dictionary)) : NULL;
     }
     char *text = nullptr;
@@ -61,7 +61,7 @@ CFTypeRef OAG::Graph::description(const Graph * _Nullable graph, NSDictionary* d
         text = copy_dot_description(graph, includeValues, limit);
     }
     if (text == nullptr) return NULL;
-    id result;
+    ::id result;
     if ([format isEqualToString:(__bridge NSString *)OAGDescriptionFormatDictionary]) {
         NSData *data = [NSData dataWithBytesNoCopy:text length:strlen(text) freeWhenDone:YES];
         NSMutableDictionary *dictionary =
