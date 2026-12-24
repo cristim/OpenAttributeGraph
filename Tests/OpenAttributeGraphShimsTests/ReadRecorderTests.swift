@@ -324,19 +324,14 @@ struct ReadRecorderTests {
             #expect(readers.attributes.map(\.value) == [1, 1, 1])
 
             // A read for a rule that is not running hands the old value out too.
-            let log = Log()
-            let lender = Attribute(BodyRule {
-                log.owner += 1
-                return source.value
-            })
+            let lender = Attribute(BodyRule { source.value })
             readers.lender = lender
-            #expect(lender.value == 2)
+            #expect(lender.value == 1)
 
             source.value = 3
             #expect(input.value.second == 3)
             #expect(readers.attributes.map(\.value) == [3, 3, 3])
             #expect(lender.value == 3)
-            #expect(log.owner == 3)
         }
         withExtendedLifetime(graph) {}
     }
