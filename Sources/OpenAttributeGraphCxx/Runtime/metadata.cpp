@@ -222,7 +222,9 @@ std::string unqualified(const std::string &name) {
         while (end < name.size() && is_identifier(name[end])) {
             ++end;
         }
-        bool is_module = end < name.size() && name[end] == '.' && (i == 0 || name[i - 1] != '.');
+        // A constraint on an existential names its associated type as Self.Module.Protocol.Name.
+        bool starts_path = i == 0 || name[i - 1] != '.' || (i >= 5 && name.compare(i - 5, 5, "Self.") == 0);
+        bool is_module = starts_path && end < name.size() && name[end] == '.' && name.compare(i, end - i, "Self") != 0;
         if (is_module) {
             i = end + 1;
         } else {

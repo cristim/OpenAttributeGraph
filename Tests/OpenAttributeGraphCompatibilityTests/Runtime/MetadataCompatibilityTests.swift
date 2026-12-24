@@ -104,6 +104,7 @@ struct MetadataCompatibilityTests {
     }
 
     #if OPENATTRIBUTEGRAPH_SUPPORT_2024_API
+    @Test
     func descriptor() {
         let t1 = Metadata(T1.self).descriptor
         let t2 = Metadata(T2.self).descriptor

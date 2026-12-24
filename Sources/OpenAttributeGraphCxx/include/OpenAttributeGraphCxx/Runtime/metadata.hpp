@@ -102,7 +102,8 @@ public:
     /// True for a type imported from C, whose fields leave out bitfields and unions.
     bool is_imported() const;
 
-    /// A digest of the name and the layout: equal for one type, within one process.
+    /// A digest of the name and the layout: equal for one type within one run. The names of local and private types
+    /// hold an address, so their signatures differ between runs and must not be stored.
     void signature(uint8_t (&bytes)[20]) const;
 
     /// The name of the type without module names.

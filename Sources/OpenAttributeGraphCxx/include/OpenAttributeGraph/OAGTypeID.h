@@ -99,10 +99,11 @@ bool OAGTypeApplyMutableEnumData(OAGTypeID type, void *value,
 
 OAG_EXPORT
 OAG_REFINED_FOR_SWIFT
-CFStringRef OAGTypeDescription(OAGTypeID typeID);
+CFStringRef OAGTypeDescription(OAGTypeID typeID) CF_RETURNS_RETAINED;
 
 #if OPENATTRIBUTEGRAPH_RELEASE >= OPENATTRIBUTEGRAPH_RELEASE_2024
 
+// Signatures of local and private types differ between runs and must not be stored.
 OAG_EXPORT
 OAG_REFINED_FOR_SWIFT
 OAGTypeSignature const OAGTypeGetSignature(OAGTypeID typeID) OAG_SWIFT_NAME(getter:Metadata.signature(self:));

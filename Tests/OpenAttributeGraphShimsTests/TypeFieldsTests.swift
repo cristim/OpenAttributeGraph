@@ -77,6 +77,7 @@ private struct Ünit {
 
 private protocol P {}
 private protocol Q {}
+protocol Primary<Element> { associatedtype Element }
 
 /// The metadata of a type, also of a noncopyable one, which has no `Any.Type`.
 private func metadata<T: ~Copyable>(of _: T.Type) -> UnsafeRawPointer {
@@ -230,10 +231,22 @@ struct TypeFieldsTests {
         #expect(Metadata(((inout Int) throws -> [Empty]).self).description == "(inout Int) throws -> Array<Empty>")
         #expect(Metadata((any P & Q).self).description == "P & Q")
         #expect(Metadata(Any.self).description == "Any")
+        #expect(Metadata((any Primary<Int>).self).description == "any Primary<Self.Primary.Element == Int>")
         #expect(Metadata(Int.Type.self).description == "Int.Type")
         #expect(Metadata(Int.InExtension.self).description == "Int.InExtension")
         func variadic(_: Int...) {}
         #expect(Metadata(type(of: variadic)).description == "(Int...) -> ()")
+    }
+
+    @Test
+    func descriptionIsNotLeaked() {
+        weak var description: NSString?
+        do {
+            let returned = unsafeBitCast(__OAGTypeDescription(Metadata(Int.self)), to: NSString.self)
+            description = returned
+            #expect(description == "Int")
+        }
+        #expect(description == nil)
     }
 
     #if OPENATTRIBUTEGRAPH_SUPPORT_2024_API
