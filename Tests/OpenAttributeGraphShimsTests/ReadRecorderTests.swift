@@ -330,6 +330,8 @@ struct ReadRecorderTests {
 
             source.value = 3
             #expect(input.value.second == 3)
+            // It was lent the old value of the input, so it has to run again.
+            #expect(lender.valueState.contains(.dirty))
             #expect(readers.attributes.map(\.value) == [3, 3, 3])
             #expect(lender.value == 3)
         }
