@@ -246,10 +246,13 @@ void mark_stale_locked(StoredAttribute *rule) {
 // `stored`: the source is a rule that stores its own output. It spares an observer whose latest evaluation started
 // after the source went stale and was not handed the value: that one cannot have seen the old one. Without this, a
 // rule that reads a stale input after its own evaluation, as layout rules do, is marked again. After a running rule
-// was missed, which may have passed an old value on, nothing is spared.
+// was missed, which may have passed an old value on, nothing is spared. A store misses one that way too if that one was
+// handed the old value or is behind a rule the store marks.
 void invalidateObservers(StoredAttribute *source, bool stored = false) {
     std::vector<OAGAttribute> pending{source->id};
     std::vector<OAGAttribute> visited;
+    // The rules this change marked that were not stale before.
+    std::vector<OAGAttribute> marked;
     while (!pending.empty()) {
         const OAGAttribute id = pending.back();
         pending.pop_back();
@@ -257,17 +260,19 @@ void invalidateObservers(StoredAttribute *source, bool stored = false) {
         visited.push_back(id);
         auto *input = findAttribute(id);
         if (input == nullptr) continue;
+        const bool behindMarked = std::find(marked.begin(), marked.end(), id) != marked.end();
         for (auto *observer = input->observers; observer != nullptr; observer = observer->next) {
             auto *rule = findAttribute(observer->owner);
             if (rule == nullptr) continue;
             if (rule->updating) {
-                if (!stored) missedMarkAt = updateCount;
+                if (!stored || behindMarked || observer->handed == rule->update) missedMarkAt = updateCount;
                 continue;
             }
             if (stored && input == source && source->staleSince > missedMarkAt && rule->update > source->staleSince &&
                 !observer->explicitInput && observer->handed != rule->update && observer->known.update != rule->update) {
                 continue;
             }
+            if (!rule->needsEvaluation) marked.push_back(rule->id);
             mark_stale_locked(rule);
             pending.push_back(rule->id);
         }
@@ -971,7 +976,14 @@ OAGValue get_value(OAGAttribute attribute, OAGAttribute readAs, OAGAttribute rec
          requestedType->getValueWitnesses()->getStride() <= entry->type->getValueWitnesses()->getStride());
     const void *value = compatibleType ? entry->storage : nullptr;
     OAGChangedValueFlags flags = static_cast<OAGChangedValueFlags>(0);
-    if (value != nullptr && recorder != attribute) {
+    if (entry != nullptr && value == nullptr && recorder != attribute) {
+        // Having no value is news to a recorded recorder too.
+        if (auto *owner = findAttribute(recorder); owner != nullptr) {
+            for (auto *observer = entry->observers; observer != nullptr; observer = observer->next) {
+                if (observer->owner == recorder && observer->readAs == readAs) observer->handed = owner->update;
+            }
+        }
+    } else if (value != nullptr && recorder != attribute) {
         if (auto *owner = findAttribute(recorder); owner != nullptr) {
             auto *observer = findOrAddObserver(entry, recorder, readAs);
             observer->handed = owner->update;

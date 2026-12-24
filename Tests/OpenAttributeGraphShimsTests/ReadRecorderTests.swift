@@ -173,6 +173,18 @@ private struct SwitchedRule: StatefulRule {
     }
 }
 
+private struct SilentRule: StatefulRule {
+    typealias Value = Int
+
+    @Attribute var source: Int
+    let switches: Switches
+
+    mutating func updateValue() {
+        let read = source
+        if switches.reads { value = read }
+    }
+}
+
 private struct OnceRule: StatefulRule {
     typealias Value = Int
 
@@ -391,6 +403,58 @@ struct ReadRecorderTests {
             _ = owner.value
             #expect(input.value == 2)
             #expect(reader.value == 2)
+        }
+        withExtendedLifetime(graph) {}
+    }
+
+    @Test
+    func aStoreThatMissesARunningRuleBehindAnotherStillReachesIt() {
+        let graph = Graph()
+        Subgraph(graph: graph).apply {
+            let readers = Readers()
+            let source = Attribute(value: 1)
+            let other = Attribute(value: 1)
+            let input = Attribute(CycleRule(source: source, readers: readers))
+            let signal = Attribute(BodyRule { other.value })
+            let owner = Attribute(BodyRule { 0 })
+            owner.addInput(signal, token: 0)
+            let reader = Attribute(BodyRule {
+                _ = owner.value
+                let read = AnyRuleContext(attribute: owner.identifier)[input].second
+                _ = signal.value
+                _ = owner.value
+                return read
+            })
+            #expect(reader.value == 1)
+
+            // While the input runs again, the reader is handed its old value and then misses the signal's store.
+            readers.attributes = [reader]
+            other.value = 2
+            source.value = 2
+            #expect(input.value.second == 2)
+            #expect(reader.value == 2)
+        }
+        withExtendedLifetime(graph) {}
+    }
+
+    @Test
+    func aReadThatFindsNoValueIsHandedToo() {
+        let graph = Graph()
+        Subgraph(graph: graph).apply {
+            let switches = Switches()
+            let source = Attribute(value: 1)
+            let input = Attribute(SilentRule(source: source, switches: switches))
+            let weakly = WeakAttribute(input)
+            let reader = Attribute(BodyRule { weakly.value ?? -1 })
+            #expect(reader.value == 1)
+
+            switches.reads = false
+            input.invalidateValue()
+            #expect(reader.value == -1)
+
+            switches.reads = true
+            #expect(input.value == 1)
+            #expect(reader.value == 1)
         }
         withExtendedLifetime(graph) {}
     }
