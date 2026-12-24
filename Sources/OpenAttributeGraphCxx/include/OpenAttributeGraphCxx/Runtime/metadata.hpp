@@ -102,6 +102,10 @@ public:
     /// True for a type imported from C, whose fields leave out bitfields and unions.
     bool is_imported() const;
 
+    /// A digest of the name and the layout: equal for one type, within one process.
+    void signature(uint8_t (&bytes)[20]) const;
+
+    /// The name of the type without module names.
     void append_description(CFMutableStringRef description) const OAG_NOEXCEPT;
 }; /* OAG::swift::metadata */
 /// A copy of an enum value, projected to its payload so that the original is not modified.

@@ -6,9 +6,7 @@
 //  Status: WIP
 
 public import OpenAttributeGraphCxx
-#if canImport(ObjectiveC)
 import Foundation
-#endif
 
 @_silgen_name("OAGTypeApplyFields")
 private func OAGTypeApplyFields(
@@ -47,7 +45,7 @@ extension Metadata: Swift.Hashable, Swift.CustomStringConvertible {
         #if canImport(ObjectiveC)
         __OAGTypeDescription(self) as NSString as String
         #else
-        fatalError("Unimplemented")
+        unsafeBitCast(__OAGTypeDescription(self), to: NSString.self) as String
         #endif
     }
 

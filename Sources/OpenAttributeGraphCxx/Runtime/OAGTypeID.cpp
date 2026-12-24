@@ -210,9 +210,9 @@ CFStringRef OAGTypeDescription(OAGTypeID typeID) {
 #if OPENATTRIBUTEGRAPH_RELEASE >= OPENATTRIBUTEGRAPH_RELEASE_2024
 
 OAGTypeSignature const OAGTypeGetSignature(OAGTypeID typeID) {
-    auto metadata = reinterpret_cast<OAG::swift::metadata const*>(typeID);
-    // TODO
-    return OAGTypeSignature{};
+    OAGTypeSignature signature;
+    reinterpret_cast<OAG::swift::metadata const*>(typeID)->signature(signature.bytes);
+    return signature;
 }
 void const* OAGTypeGetDescriptor(OAGTypeID typeID) {
     auto metadata = reinterpret_cast<OAG::swift::metadata const*>(typeID);

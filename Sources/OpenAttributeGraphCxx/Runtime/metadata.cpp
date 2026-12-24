@@ -9,6 +9,7 @@
 
 #include <swift/RemoteInspection/Records.h>
 #include <algorithm>
+#include <cctype>
 #include <cstring>
 
 using OAG::swift::field;
@@ -179,6 +180,57 @@ void read_tuple_fields(const TupleTypeMetadata *tuple, std::vector<field> &field
     }
 }
 
+bool is_identifier(char c) {
+    auto byte = static_cast<unsigned char>(c);
+    return std::isalnum(byte) || c == '_' || c == '$' || byte >= 0x80;
+}
+
+// Removes the module of each name in a qualified type name, and the unnamed contexts of local and private types.
+std::string unqualified(const std::string &name) {
+    std::string result;
+    size_t i = 0;
+    while (i < name.size()) {
+        if (name.compare(i, 16, "(unknown context") == 0) {
+            size_t end = name.find(").", i);
+            if (end != std::string::npos) {
+                i = end + 2;
+                continue;
+            }
+        }
+        if (name.compare(i, 14, "(extension in ") == 0) {
+            size_t end = name.find("):", i);
+            if (end != std::string::npos) {
+                i = end + 2;
+                continue;
+            }
+        }
+        if (!is_identifier(name[i])) {
+            result += name[i++];
+            continue;
+        }
+        size_t end = i;
+        while (end < name.size() && is_identifier(name[end])) {
+            ++end;
+        }
+        bool is_module = end < name.size() && name[end] == '.' && (i == 0 || name[i - 1] != '.');
+        if (is_module) {
+            i = end + 1;
+        } else {
+            result.append(name, i, end - i);
+            i = end;
+        }
+    }
+    return result;
+}
+
+uint64_t fnv1a(const std::string &bytes, uint64_t seed) {
+    uint64_t hash = 0xcbf29ce484222325 ^ seed;
+    for (unsigned char byte : bytes) {
+        hash = (hash ^ byte) * 0x100000001b3;
+    }
+    return hash;
+}
+
 } // namespace
 
 bool metadata::is_copyable() const {
@@ -310,6 +362,28 @@ payload_copy::~payload_copy() {
     }
 }
 
+void metadata::signature(uint8_t (&bytes)[20]) const {
+    auto witnesses = getValueWitnesses();
+    std::string content = name(true).data;
+    auto add = [&](size_t number) { content += ':' + std::to_string(number); };
+    add(witnesses->getSize());
+    add(witnesses->getStride());
+    add(witnesses->getAlignmentMask());
+    std::vector<field> fields;
+    if (read_fields(fields)) {
+        for (auto &member : fields) {
+            content += ';' + member.name + ':' + (member.type ? member.type->name(true).data : "?");
+            add(member.offset);
+            add(member.indirect * 2 + member.strong);
+        }
+    }
+    for (size_t i = 0; i < sizeof(bytes); ++i) {
+        bytes[i] = fnv1a(content, i / 8) >> (8 * (i % 8));
+    }
+}
+
 void metadata::append_description(CFMutableStringRef description) const OAG_NOEXCEPT {
-    // TODO
+    TypeNamePair qualified = name(true);
+    CFStringAppendCString(description, unqualified(std::string(qualified.data, qualified.length)).c_str(),
+                          kCFStringEncodingUTF8);
 }
