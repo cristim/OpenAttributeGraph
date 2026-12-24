@@ -1044,16 +1044,18 @@ void OAGGraphInvalidateValue(OAGAttribute attribute) {
     // The invalidation callback looks the attribute up, so it has to outlive the old value's deinitializer.
     const OAG::AttributeUse use;
     pthread_mutex_lock(&attributeLock);
-    auto *entry = findAttribute(attribute);
+    // An offset or indirect attribute has no value of its own.
+    auto *entry = resolve_locked(attribute);
     if (entry == nullptr) {
         pthread_mutex_unlock(&attributeLock);
         return;
     }
     TakenValue taken = invalidate_value_locked(entry);
     const OAGGraphRef graph = entry->graph;
+    const OAGAttribute invalidated = entry->id;
     pthread_mutex_unlock(&attributeLock);
     taken.destroy();
-    notify_invalidation(graph, attribute);
+    notify_invalidation(graph, invalidated);
 }
 
 void OAGGraphVerifyType(OAGAttribute attribute, OAGTypeID type) {
