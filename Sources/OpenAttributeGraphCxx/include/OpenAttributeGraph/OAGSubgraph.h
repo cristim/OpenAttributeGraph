@@ -70,6 +70,18 @@ void OAGSubgraphRemoveChild(OAGSubgraphRef parent, OAGSubgraphRef child) OAG_SWI
 
 OAG_EXPORT
 OAG_REFINED_FOR_SWIFT
+void OAGSubgraphMove(OAGSubgraphRef cf_subgraph, _Nullable OAGSubgraphRef parent) OAG_SWIFT_NAME(OAGSubgraphRef.move(self:to:));
+
+OAG_EXPORT
+OAG_REFINED_FOR_SWIFT
+uint32_t OAGSubgraphGetIndex(OAGSubgraphRef cf_subgraph) OAG_SWIFT_NAME(getter:OAGSubgraphRef.index(self:));
+
+OAG_EXPORT
+OAG_REFINED_FOR_SWIFT
+void OAGSubgraphSetIndex(OAGSubgraphRef cf_subgraph, uint32_t index) OAG_SWIFT_NAME(setter:OAGSubgraphRef.index(self:_:));
+
+OAG_EXPORT
+OAG_REFINED_FOR_SWIFT
 OAGSubgraphRef OAGSubgraphGetChild(OAGSubgraphRef cf_subgraph, uint32_t index, uint8_t *_Nullable tag_out) OAG_SWIFT_NAME(OAGSubgraphRef.child(self:at:tag:));
 
 OAG_EXPORT
