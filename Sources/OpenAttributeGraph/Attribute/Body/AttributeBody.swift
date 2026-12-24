@@ -27,6 +27,10 @@ extension _AttributeBody {
 }
 
 extension _AttributeBody {
+    /// True if this rule's evaluation was cancelled and none has run to its end since.
+    @_alwaysEmitIntoClient
+    public var updateWasCancelled: Bool { __OAGGraphUpdateWasCancelled() }
+
     static func _visitBody<Visitor: AttributeBodyVisitor>(_ visitor: inout Visitor, _ body: UnsafeRawPointer) {
         visitor.visit(body: body.assumingMemoryBound(to: Self.self))
     }

@@ -1,0 +1,192 @@
+//
+//  UpdateCancellationTests.swift
+//  OpenAttributeGraphShimsTests
+
+import OpenAttributeGraphShims
+import Testing
+
+private final class Log {
+    var runs = 0
+    var cancels = true
+    var told: [Bool] = []
+    var changed: [Bool] = []
+    var cancelled: [Bool] = []
+}
+
+/// Reads its source, then gives up while `log.cancels`, before or after it stores.
+private struct CancellingRule: StatefulRule {
+    typealias Value = Int
+
+    let source: Attribute<Int>
+    let log: Log
+    var onlyPastDeadline = false
+
+    mutating func updateValue() {
+        log.runs += 1
+        log.told.append(updateWasCancelled)
+        let (read, changed) = source.changedValue()
+        log.changed.append(changed)
+        if log.cancels {
+            if onlyPastDeadline {
+                log.cancelled.append(__OAGGraphCancelUpdateIfNeeded())
+            } else {
+                __OAGGraphCancelUpdate()
+                log.cancelled.append(updateWasCancelled)
+            }
+        }
+        value = read
+    }
+}
+
+private struct ReadingRule: StatefulRule {
+    typealias Value = Int
+
+    let source: Attribute<Int>
+    let log: Log
+
+    mutating func updateValue() {
+        log.runs += 1
+        let (read, changed) = source.changedValue()
+        log.changed.append(changed)
+        value = read
+    }
+}
+
+private struct SkippingRule: StatefulRule {
+    typealias Value = Int
+
+    let source: Attribute<Int>
+
+    mutating func updateValue() {
+        if !hasValue || Graph.anyInputsChanged(excluding: []) {
+            value = source.value
+        }
+    }
+}
+
+@MainActor
+@Suite(.enabled(if: attributeGraphVendor == .oag))
+struct UpdateCancellationTests {
+    @Test
+    func cancelledRuleKeepsItsValueAndLosesNoChange() {
+        let graph = Graph()
+        let subgraph = Subgraph(graph: graph)
+        withExtendedLifetime((graph, subgraph)) {
+            subgraph.apply {
+                @Attribute var input = 1
+                let log = Log()
+                let outerLog = Log()
+                log.cancels = false
+                let rule = Attribute(CancellingRule(source: $input, log: log))
+                let outer = Attribute(ReadingRule(source: rule, log: outerLog))
+                #expect(outer.value == 1)
+
+                log.cancels = true
+                input = 2
+                #expect(outer.value == 1)
+                #expect(log.cancelled == [true])
+                #expect(rule.valueState.contains(.dirty))
+                #expect(outer.valueState.contains(.dirty))
+
+                log.cancels = false
+                #expect(outer.value == 2)
+                #expect(log.told == [false, false, true])
+                #expect(log.changed == [true, true, true])
+                #expect(outerLog.changed == [true, false, true])
+                #expect(!rule.valueState.contains(.dirty))
+
+                input = 3
+                #expect(outer.value == 3)
+                #expect(log.told.last == false)
+            }
+        }
+    }
+
+    @Test
+    func readerThatAsksForChangedInputsLosesNoChange() {
+        let graph = Graph()
+        let subgraph = Subgraph(graph: graph)
+        withExtendedLifetime((graph, subgraph)) {
+            subgraph.apply {
+                @Attribute var input = 1
+                let log = Log()
+                log.cancels = false
+                let rule = Attribute(CancellingRule(source: $input, log: log))
+                let skipping = Attribute(SkippingRule(source: rule))
+                #expect(skipping.value == 1)
+
+                log.cancels = true
+                input = 2
+                #expect(skipping.value == 1)
+
+                log.cancels = false
+                #expect(skipping.value == 2)
+            }
+        }
+    }
+
+    @Test
+    func ruleWithoutValueRunsToItsEnd() {
+        let graph = Graph()
+        let subgraph = Subgraph(graph: graph)
+        withExtendedLifetime((graph, subgraph)) {
+            subgraph.apply {
+                let log = Log()
+                let rule = Attribute(CancellingRule(source: Attribute(value: 1), log: log))
+                #expect(rule.value == 1)
+                #expect(log.cancelled == [false])
+                #expect(!rule.valueState.contains(.dirty))
+            }
+        }
+    }
+
+    @Test
+    func cancelsOnlyPastTheDeadline() {
+        let graph = Graph()
+        let subgraph = Subgraph(graph: graph)
+        withExtendedLifetime((graph, subgraph)) {
+            subgraph.apply {
+                @Attribute var input = 1
+                let log = Log()
+                let rule = Attribute(CancellingRule(source: $input, log: log, onlyPastDeadline: true))
+                #expect(rule.value == 1)
+
+                input = 2
+                let early = graph.withDeadline(.max) { rule.value }
+                #expect(early == 2)
+
+                input = 3
+                let late = graph.withDeadline(1) {
+                    #expect(__OAGGraphHasDeadlinePassed(graph))
+                    return rule.value
+                }
+                #expect(late == 2)
+                #expect(__OAGGraphGetDeadline(graph) == 0)
+                #expect(!__OAGGraphHasDeadlinePassed(graph))
+                #expect(log.cancelled == [false, false, true])
+            }
+        }
+    }
+
+    @Test
+    func subgraphUpdateStopsAtACancellation() {
+        let graph = Graph()
+        let subgraph = Subgraph(graph: graph)
+        withExtendedLifetime((graph, subgraph)) {
+            subgraph.apply {
+                @Attribute var input = 1
+                let log = Log()
+                log.cancels = false
+                let rule = Attribute(CancellingRule(source: $input, log: log))
+                rule.flags = AnyAttribute.Flags(rawValue: 1)
+                #expect(rule.value == 1)
+
+                log.cancels = true
+                input = 2
+                subgraph.update(flags: AnyAttribute.Flags(rawValue: 1))
+                #expect(log.runs == 2)
+                #expect(subgraph.isDirty(flags: AnyAttribute.Flags(rawValue: 1)))
+            }
+        }
+    }
+}

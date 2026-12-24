@@ -214,6 +214,27 @@ const void * _Nullable OAGGraphClearUpdate(void) {
     return value;
 }
 
+void OAGGraphSetDeadline(OAGGraphRef graph, uint64_t deadline) {
+    if (graph->context.isInvalid()) {
+        OAG::precondition_failure("invalidated graph");
+    }
+    graph->context.get_graph().deadline = deadline;
+}
+
+uint64_t OAGGraphGetDeadline(OAGGraphRef graph) {
+    if (graph->context.isInvalid()) {
+        OAG::precondition_failure("invalidated graph");
+    }
+    return graph->context.get_graph().deadline;
+}
+
+bool OAGGraphHasDeadlinePassed(OAGGraphRef graph) {
+    if (graph->context.isInvalid()) {
+        OAG::precondition_failure("invalidated graph");
+    }
+    return graph->context.get_graph().deadline_passed();
+}
+
 void OAGGraphSetNeedsUpdate(OAGGraphRef graph) {
     if (graph->context.isInvalid()) {
         OAG::precondition_failure("invalidated graph");

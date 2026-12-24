@@ -41,6 +41,8 @@ thread_local OAGAttribute updatingAttribute = OAGAttributeNil;
 thread_local bool updatingAttributeWasStale = false;
 // The current subgraph when that evaluation started, only ever compared; null inside Subgraph.apply.
 thread_local const void *updatingSubgraph = nullptr;
+// The rule whose evaluation is innermost, also while OAGGraphWithUpdate reads and outputs for another attribute.
+thread_local OAGAttribute runningRule = OAGAttributeNil;
 }
 
 OAGAttribute OAGGraphGetCurrentAttribute(void) {
@@ -53,7 +55,7 @@ OAGAttribute OAGGraphGetCurrentAttribute(void) {
 extern "C" OAGAttribute OAGGraphExchangeUpdatingAttribute(OAGAttribute attribute, const void **subgraph) {
     std::swap(updatingSubgraph, *subgraph);
     const OAGAttribute previous = updatingAttribute;
-    updatingAttribute = attribute;
+    updatingAttribute = runningRule = attribute;
     return previous;
 }
 
@@ -152,6 +154,10 @@ struct StoredAttribute {
     long cacheHash = 0;
     // updateCount when the rule last became stale.
     uint64_t staleSince = 0;
+    // The evaluation that was cancelled, until a later one runs to its end.
+    uint64_t cancelledUpdate = 0;
+    // The rule whose evaluation read this one and led to the latest evaluation.
+    OAGAttribute reader = OAGAttributeNil;
 };
 
 pthread_mutex_t attributeLock = PTHREAD_MUTEX_INITIALIZER;
@@ -308,6 +314,7 @@ void set_source_locked(StoredAttribute *indirect, OAGAttribute source) {
         target->handed = handed;
         // No attribute reaches this generation.
         target->read.generation = target->known.generation = UINT64_MAX;
+        target->read.previousGeneration = target->known.previousGeneration = UINT64_MAX;
         if (auto *rule = findAttribute(observer->owner); rule != nullptr) {
             if (rule->updating) {
                 missedMarkAt = updateCount;
@@ -318,6 +325,41 @@ void set_source_locked(StoredAttribute *indirect, OAGAttribute source) {
         }
         delete observer;
     }
+}
+
+// Called with attributeLock held. Cancels a running rule and the rules that are evaluating it: none of them is brought
+// up to date, so each stays stale.
+void cancel_locked(StoredAttribute *rule) {
+    for (; rule != nullptr && rule->updating && rule->cancelledUpdate != rule->update; rule = findAttribute(rule->reader)) {
+        rule->cancelledUpdate = rule->update;
+        if (rule->data != nullptr) ++rule->data->cancellations;
+    }
+}
+
+// Called with attributeLock held, after a cancelled evaluation: what it saw for the first time is news again.
+void forget_reads_locked(const StoredAttribute *rule) {
+    for (auto *entry = attributes; entry != nullptr; entry = entry->next) {
+        for (auto *observer = entry->observers; observer != nullptr; observer = observer->next) {
+            if (observer->owner != rule->id) continue;
+            for (Seen *seen : {&observer->read, &observer->known}) {
+                if (seen->update == rule->update) seen->generation = seen->previousGeneration;
+            }
+        }
+    }
+}
+
+// Cancels the running rule if it has a value to leave in place, and tells whether it is cancelled. Without one its
+// readers would get nothing, so it has to run to its end.
+bool cancel_update(bool onlyPastDeadline) {
+    pthread_mutex_lock(&attributeLock);
+    auto *rule = findAttribute(runningRule);
+    if (rule != nullptr && rule->hasValue &&
+        (!onlyPastDeadline || (rule->data != nullptr && rule->data->deadline_passed()))) {
+        cancel_locked(rule);
+    }
+    const bool cancelled = rule != nullptr && rule->cancelledUpdate == rule->update;
+    pthread_mutex_unlock(&attributeLock);
+    return cancelled;
 }
 
 // Called without attributeLock. Tells the host of `graph` about an attribute invalidated outside an update.
@@ -932,6 +974,7 @@ OAGValue get_value(OAGAttribute attribute, OAGAttribute readAs, OAGAttribute rec
     if (needsUpdate) {
         entry->updating = true;
         entry->update = ++updateCount;
+        entry->reader = runningRule;
         entry->needsEvaluation = false;
         if (!inUse) ++attributeUses;
         inUse = true;
@@ -940,6 +983,7 @@ OAGValue get_value(OAGAttribute attribute, OAGAttribute readAs, OAGAttribute rec
     if (needsUpdate) {
         const OAGAttribute previous = updatingAttribute;
         const bool previousWasStale = updatingAttributeWasStale;
+        const OAGAttribute previousRule = std::exchange(runningRule, attribute);
         updatingAttribute = attribute;
         updatingAttributeWasStale = wasStale;
         const void *previousSubgraph = updatingSubgraph;
@@ -956,11 +1000,18 @@ OAGValue get_value(OAGAttribute attribute, OAGAttribute readAs, OAGAttribute rec
             OAGSwiftUpdateRule(entry->ruleIndex, entry->body, attribute);
         }
         updatingAttribute = previous;
+        runningRule = previousRule;
         updatingAttributeWasStale = previousWasStale;
         updatingSubgraph = previousSubgraph;
         pthread_mutex_lock(&attributeLock);
         entry->updating = false;
         entry->evaluated = true;
+        if (entry->cancelledUpdate == entry->update) {
+            entry->needsEvaluation = true;
+            forget_reads_locked(entry);
+        } else {
+            entry->cancelledUpdate = 0;
+        }
         pthread_mutex_unlock(&attributeLock);
     }
     // Before the lookup below, so that it sees what the destruction left.
@@ -985,6 +1036,11 @@ OAGValue get_value(OAGAttribute attribute, OAGAttribute readAs, OAGAttribute rec
         }
     } else if (value != nullptr && recorder != attribute) {
         if (auto *owner = findAttribute(recorder); owner != nullptr) {
+            // A recorder that is not running and was handed what a cancelled rule left behind would not ask it again.
+            if (entry->cancelledUpdate != 0 && !owner->updating && recorder != updatingAttribute) {
+                mark_stale_locked(owner);
+                invalidateObservers(owner);
+            }
             auto *observer = findOrAddObserver(entry, recorder, readAs);
             observer->handed = owner->update;
             // A recorder that is not running has not seen the value: its next evaluation must still find it changed.
@@ -1035,6 +1091,11 @@ bool OAGGraphSetValue(OAGAttribute attribute, const void *value, OAGTypeID type)
     auto *source = reinterpret_cast<swift::OpaqueValue *>(const_cast<void *>(value));
     // Not an assignment from elsewhere, which marks every observer.
     const bool stored = entry->updating && updatingAttribute == attribute;
+    // A cancelled rule leaves its old value in place.
+    if (stored && entry->cancelledUpdate == entry->update && entry->hasValue) {
+        pthread_mutex_unlock(&attributeLock);
+        return false;
+    }
     if (entry->hasValue && source == destination) {
         count_change_locked(entry);
         invalidateObservers(entry, stored);
@@ -1279,6 +1340,22 @@ const void * _Nullable OAGGraphReadCachedAttributeIfExists(long hashValue, OAGTy
     *changedValueFlags = result.flags;
     OAGAttributesEndUse(cached);
     return result.value;
+}
+
+void OAGGraphCancelUpdate(void) {
+    cancel_update(false);
+}
+
+bool OAGGraphCancelUpdateIfNeeded(void) {
+    return cancel_update(true);
+}
+
+bool OAGGraphUpdateWasCancelled(void) {
+    pthread_mutex_lock(&attributeLock);
+    auto *entry = findAttribute(updatingAttribute);
+    const bool cancelled = entry != nullptr && entry->cancelledUpdate != 0;
+    pthread_mutex_unlock(&attributeLock);
+    return cancelled;
 }
 
 void OAGGraphWithUpdate(

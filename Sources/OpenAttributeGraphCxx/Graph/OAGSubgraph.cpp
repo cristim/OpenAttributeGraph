@@ -455,6 +455,7 @@ void OAGSubgraphUpdate(OAGSubgraphRef cf_subgraph, OAGAttributeFlags flags) {
     pthread_mutex_unlock(&linksLock);
     // All its evaluations belong to one transaction.
     const OAG::Graph::UpdateScope scope(graph, OAGSubgraphGetGraph(cf_subgraph));
+    const uint64_t cancellations = graph != nullptr ? graph->cancellations.load() : 0;
     for (int pass = 0; pass < 64; ++pass) {
         pthread_mutex_lock(&linksLock);
         const auto tree = subtree_locked(cf_subgraph);
@@ -466,6 +467,8 @@ void OAGSubgraphUpdate(OAGSubgraphRef cf_subgraph, OAGAttributeFlags flags) {
         for (OAGAttribute attribute : dirty) {
             // GUESS: an update inside a rule is no read of that rule.
             OAGGraphUpdateValue(attribute);
+            // A cancelled rule stays dirty: trying it again is for a later update.
+            if (graph != nullptr && graph->cancellations != cancellations) return;
         }
     }
 }

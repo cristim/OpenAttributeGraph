@@ -178,6 +178,22 @@ void OAGGraphWithUpdate(
     const void *context
 );
 
+// GUESS: the signatures. A rule that has a value gives up its evaluation: it keeps that value, stays stale, and so do the
+// rules that are evaluating it. Without a value the request is ignored.
+OAG_EXPORT
+OAG_REFINED_FOR_SWIFT
+void OAGGraphCancelUpdate(void);
+
+// GUESS: cancels only once the deadline of the graph has passed; true if the running rule is cancelled.
+OAG_EXPORT
+OAG_REFINED_FOR_SWIFT
+bool OAGGraphCancelUpdateIfNeeded(void);
+
+// GUESS: true from the cancellation of the current rule until one of its evaluations runs to its end.
+OAG_EXPORT
+OAG_REFINED_FOR_SWIFT
+bool OAGGraphUpdateWasCancelled(void);
+
 OAG_EXTERN_C_END
 
 OAG_IMPLICIT_BRIDGING_DISABLED

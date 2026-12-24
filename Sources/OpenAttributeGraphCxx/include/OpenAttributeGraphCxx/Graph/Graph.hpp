@@ -128,6 +128,11 @@ public:
     std::atomic<uint64_t> mainThreadUpdates{0};
     std::atomic<uint64_t> needsUpdateAt{0};
     std::atomic<uint32_t> subgraphInvalidationDeferrals{0};
+    std::atomic<uint64_t> deadline{0};
+    // Rule evaluations cancelled so far; a subgraph update stops when it grows.
+    std::atomic<uint64_t> cancellations{0};
+
+    bool deadline_passed() const OAG_NOEXCEPT;
 
 public:
     #if OAG_OBJC_FOUNDATION

@@ -101,6 +101,19 @@ OAG_EXPORT
 OAG_REFINED_FOR_SWIFT
 void OAGGraphSetNeedsUpdate(OAGGraphRef graph) OAG_SWIFT_NAME(OAGGraphRef.setNeedsUpdate(self:));
 
+// GUESS: a deadline is in mach_absolute_time units (nanoseconds of the monotonic clock elsewhere), and 0 means none.
+OAG_EXPORT
+OAG_REFINED_FOR_SWIFT
+void OAGGraphSetDeadline(OAGGraphRef graph, uint64_t deadline);
+
+OAG_EXPORT
+OAG_REFINED_FOR_SWIFT
+uint64_t OAGGraphGetDeadline(OAGGraphRef graph);
+
+OAG_EXPORT
+OAG_REFINED_FOR_SWIFT
+bool OAGGraphHasDeadlinePassed(OAGGraphRef graph);
+
 #if OAG_TARGET_OS_DARWIN
 OAG_EXPORT
 OAG_REFINED_FOR_SWIFT

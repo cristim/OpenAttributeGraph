@@ -7,6 +7,11 @@
 #include <OpenAttributeGraph/OAGGraphDescription.h>
 #include <dispatch/dispatch.h>
 #include <pthread.h>
+#if OAG_TARGET_OS_DARWIN
+#include <mach/mach_time.h>
+#else
+#include <time.h>
+#endif
 
 pthread_key_t OAG::Graph::_current_update_key;
 
@@ -24,6 +29,18 @@ OAG::Graph::Graph() OAG_NOEXCEPT {
     #endif
 
     // TODO
+}
+
+bool OAG::Graph::deadline_passed() const OAG_NOEXCEPT {
+    const uint64_t limit = deadline;
+    if (limit == 0) return false;
+#if OAG_TARGET_OS_DARWIN
+    return mach_absolute_time() >= limit;
+#else
+    timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return static_cast<uint64_t>(now.tv_sec) * 1000000000 + now.tv_nsec >= limit;
+#endif
 }
 
 void OAG::Graph::all_start_profiling(uint32_t) OAG_NOEXCEPT {
