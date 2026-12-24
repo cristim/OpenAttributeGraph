@@ -8,6 +8,7 @@
 #include "../Attribute/AttributeSnapshot.hpp"
 #include "Profile.hpp"
 #include "Trace.hpp"
+#include <atomic>
 #include <chrono>
 #include <map>
 #include <mutex>
@@ -34,6 +35,8 @@ struct OpenEvent {
 };
 
 std::mutex profileLock;
+// Whether any graph is profiled, so that the calls cost next to nothing otherwise.
+std::atomic<bool> profiling{false};
 bool profilingAll = false;
 std::set<const OAG::Graph *> profiled;
 std::map<std::pair<const OAG::Graph *, std::string>, Total> events;
@@ -41,6 +44,8 @@ std::map<std::string, Total> marks;
 // A mark's time is what passed since the one before it, or since profiling started.
 Clock::time_point lastMark;
 thread_local std::vector<OpenEvent> openEvents;
+// GUESS: more than are ever nested. The oldest goes first, as its end may never come.
+constexpr size_t open_event_limit = 256;
 
 bool enabled_locked(const OAG::Graph *graph) {
     return profilingAll || profiled.count(graph) != 0;
@@ -60,6 +65,7 @@ void OAG::Graph::all_start_profiling(uint32_t) OAG_NOEXCEPT {
     const std::lock_guard<std::mutex> lock(profileLock);
     start_locked();
     profilingAll = true;
+    profiling = true;
 }
 
 // GUESS: stopping all also stops the graphs that were started one by one.
@@ -67,17 +73,20 @@ void OAG::Graph::all_stop_profiling() OAG_NOEXCEPT {
     const std::lock_guard<std::mutex> lock(profileLock);
     profilingAll = false;
     profiled.clear();
+    profiling = false;
 }
 
 void OAG::Graph::start_profiling(uint32_t) OAG_NOEXCEPT {
     const std::lock_guard<std::mutex> lock(profileLock);
     start_locked();
     profiled.insert(this);
+    profiling = true;
 }
 
 void OAG::Graph::stop_profiling() OAG_NOEXCEPT {
     const std::lock_guard<std::mutex> lock(profileLock);
     profiled.erase(this);
+    profiling = profilingAll || !profiled.empty();
 }
 
 std::vector<OAG::ProfileEntry> OAG::profile_entries(const Graph *graph) {
@@ -119,6 +128,7 @@ bool OAGGraphIsProfilingEnabled(OAGGraphRef graph) {
 }
 
 void OAGGraphBeginProfileEvent(OAGAttribute attribute, const char *name) {
+    if (!profiling && !OAG::trace::active()) return;
     const OAG::Graph *graph = graph_of(attribute);
     if (graph == nullptr) return;
     OAG::trace::emit(graph, &OAGTrace::begin_event, attribute, name);
@@ -126,10 +136,12 @@ void OAGGraphBeginProfileEvent(OAGAttribute attribute, const char *name) {
         const std::lock_guard<std::mutex> lock(profileLock);
         if (!enabled_locked(graph)) return;
     }
+    if (openEvents.size() >= open_event_limit) openEvents.erase(openEvents.begin());
     openEvents.push_back({attribute, name, graph, Clock::now()});
 }
 
 void OAGGraphEndProfileEvent(OAGAttribute attribute, const char *name) {
+    if (!profiling && !OAG::trace::active()) return;
     const Clock::time_point end = Clock::now();
     if (const OAG::Graph *graph = graph_of(attribute)) {
         OAG::trace::emit(graph, &OAGTrace::end_event, attribute, name);
@@ -147,8 +159,8 @@ void OAGGraphEndProfileEvent(OAGAttribute attribute, const char *name) {
 
 void OAGGraphMarkProfile(const char *name) {
     OAG::trace::emit(nullptr, &OAGTrace::mark_profile, name);
+    if (!profiling) return;
     const std::lock_guard<std::mutex> lock(profileLock);
-    if (!profilingAll && profiled.empty()) return;
     const Clock::time_point now = Clock::now();
     marks[name].add(lastMark, now);
     lastMark = now;

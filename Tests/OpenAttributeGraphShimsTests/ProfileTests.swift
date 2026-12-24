@@ -53,6 +53,26 @@ struct ProfileTests {
     }
 
     @Test
+    func eventsWithoutAnEndAreForgotten() throws {
+        let graph = Graph()
+        let subgraph = Subgraph(graph: graph)
+        var identifier: AnyAttribute?
+        withExtendedLifetime((graph, subgraph)) {
+            subgraph.apply { identifier = Attribute(value: 1).identifier }
+        }
+        let attribute = try #require(identifier)
+        try withExtendedLifetime((graph, subgraph)) {
+            graph.startProfiling()
+            __OAGGraphBeginProfileEvent(attribute, "lost")
+            for _ in 0 ..< 256 { __OAGGraphBeginProfileEvent(attribute, "open") }
+            __OAGGraphEndProfileEvent(attribute, "lost")
+            graph.stopProfiling()
+            let lost = try total(graph, "events", "lost")
+            #expect(lost == nil)
+        }
+    }
+
+    @Test
     func marksCountTheTimeSinceThePreviousOne() throws {
         let graph = Graph()
         Graph.resetProfile()
