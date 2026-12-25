@@ -108,6 +108,8 @@ struct StoredAttribute {
     bool external = false;
     // Number of the latest evaluation of the rule, the running one while it is updating.
     uint64_t update = 0;
+    // The inputs of the rule: each attribute it observes, with its record in that attribute's observers.
+    std::vector<std::pair<StoredAttribute *, ObservedGeneration *>> inputs;
     // What OAGGraphGetAttributeInfo hands out; created on first use and kept for the life of the attribute.
     OAGAttributeType *typeInfo = nullptr;
 };
@@ -199,13 +201,14 @@ ValuePlace find_value_place(OAGAttribute attribute) {
 }
 
 // Called with attributeLock held.
-ObservedGeneration *findOrAddObserver(StoredAttribute *input, OAGAttribute owner, OAGAttribute readAs) {
+ObservedGeneration *findOrAddObserver(StoredAttribute *input, StoredAttribute *owner, OAGAttribute readAs) {
     auto **cursor = &input->observers;
-    while (*cursor != nullptr && ((*cursor)->owner != owner || (*cursor)->readAs != readAs)) {
+    while (*cursor != nullptr && ((*cursor)->owner != owner->id || (*cursor)->readAs != readAs)) {
         cursor = &(*cursor)->next;
     }
     if (*cursor == nullptr) {
-        *cursor = new ObservedGeneration{owner, readAs, nullptr};
+        *cursor = new ObservedGeneration{owner->id, readAs, nullptr};
+        owner->inputs.emplace_back(input, *cursor);
     }
     return *cursor;
 }
@@ -356,8 +359,9 @@ void OAGGraphAddInput(OAGAttribute attribute1, OAGAttribute attribute2, OAGInput
     // input makes the rule stale like a read dependency does.
     pthread_mutex_lock(&attributeLock);
     auto *input = findAttribute(attribute2);
-    if (input != nullptr && findAttribute(attribute1) != nullptr) {
-        findOrAddObserver(input, attribute1, attribute2);
+    auto *owner = findAttribute(attribute1);
+    if (input != nullptr && owner != nullptr) {
+        findOrAddObserver(input, owner, attribute2);
     }
     pthread_mutex_unlock(&attributeLock);
 }
@@ -566,7 +570,7 @@ OAGValue get_value(OAGAttribute attribute, OAGAttribute readAs, OAGValueOptions 
     OAGChangedValueFlags flags = static_cast<OAGChangedValueFlags>(0);
     if (value != nullptr && readAs != OAGAttributeNil && updatingAttribute != attribute) {
         if (auto *owner = findAttribute(updatingAttribute); owner != nullptr &&
-            findOrAddObserver(entry, updatingAttribute, readAs)->observe(entry->generation, owner->update)) {
+            findOrAddObserver(entry, owner, readAs)->observe(entry->generation, owner->update)) {
             flags = OAGChangedValueFlagsChanged;
         }
     }
@@ -758,10 +762,9 @@ bool OAGGraphAnyInputsChanged(const OAGAttribute *excluded_inputs, size_t count)
     pthread_mutex_lock(&attributeLock);
     auto *owner = findAttribute(updatingAttribute);
     std::vector<std::pair<StoredAttribute *, ObservedGeneration *>> inputs;
-    for (auto *entry = owner != nullptr ? attributes : nullptr; entry != nullptr; entry = entry->next) {
-        if (entry->subgraphInvalid) continue;
-        for (auto *observer = entry->observers; observer != nullptr; observer = observer->next) {
-            if (observer->owner != owner->id) continue;
+    if (owner != nullptr) {
+        for (const auto &[entry, observer] : owner->inputs) {
+            if (entry->subgraphInvalid) continue;
             if (std::find(excluded_inputs, excluded_inputs + count, observer->readAs) != excluded_inputs + count) continue;
             inputs.emplace_back(entry, observer);
         }

@@ -466,4 +466,34 @@ struct ChangedInputTests {
             #expect(log.anyChanged.suffix(2) == [true, false])
         }
     }
+
+
+    @Test
+    func anyInputsChangedCostsTheSameInALargeGraph() {
+        withSubgraph {
+            let log = Log()
+            let trigger = Attribute(value: 0)
+            let rule = Attribute(SometimesReadingRule(input: Attribute(value: 1), trigger: trigger, log: log))
+            _ = rule.value
+            var next = 0
+            // The shortest of several times that 50 updates take.
+            func cost() -> Duration {
+                (0 ..< 5).map { _ in
+                    ContinuousClock().measure {
+                        for _ in 0 ..< 50 {
+                            next += 1
+                            trigger.value = next
+                            _ = rule.value
+                        }
+                    }
+                }.min()!
+            }
+            let small = cost()
+            for index in 0 ..< 40_000 {
+                _ = Attribute(value: index)
+            }
+            // A walk over all attributes is some 1000 times slower, so a busy machine does not fail this.
+            #expect(cost() < small * 20)
+        }
+    }
 }
