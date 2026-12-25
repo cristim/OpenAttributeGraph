@@ -66,6 +66,11 @@ func OAGSwiftRuleBodyMetadata(_ index: Int) -> UnsafeRawPointer {
     UnsafeRawPointer(graphRuleType(index).bodyType)
 }
 
+@_cdecl("OAGSwiftRuleFlags")
+func OAGSwiftRuleFlags(_ index: Int) -> UInt32 {
+    graphRuleType(index).flags.rawValue
+}
+
 @_cdecl("OAGSwiftUpdateRule")
 func OAGSwiftUpdateRule(_ index: Int, _ body: UnsafeMutableRawPointer, _ attribute: UInt32) {
     let rule = graphRuleType(index)

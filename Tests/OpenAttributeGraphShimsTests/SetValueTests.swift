@@ -48,6 +48,12 @@ private struct Holder {
     var observed: Observed
 }
 
+private struct HolderRule: Rule {
+    let holder: Holder
+
+    var value: Holder { holder }
+}
+
 private struct ConstantRule: Rule {
     let source: Attribute<Int>
 
@@ -159,7 +165,8 @@ struct SetValueTests {
     func aPartCanLoseItsValueDuringTheComparison() {
         withSubgraph {
             let log = Log()
-            let whole = Attribute(value: Holder(observed: Observed(number: 1, log: log)))
+            // An invalidated rule gives up its value; a value set from outside keeps it.
+            let whole = Attribute(HolderRule(holder: Holder(observed: Observed(number: 1, log: log))))
             let part = whole[offset: { _ in PointerOffset<Holder, Observed>(byteOffset: 0) }]
             log.whenCompared = { whole.invalidateValue() }
             #expect(!part.setValue(Observed(number: 2, log: log)))
@@ -190,8 +197,9 @@ struct SetValueTests {
             let rule = Attribute(CountingRule(source: source, log: log))
             #expect(rule.value == 1)
 
+            // The attribute keeps its value, so setting that value again is no further change.
             source.invalidateValue()
-            #expect(source.setValue(1))
+            #expect(!source.setValue(1))
             #expect(rule.value == 2)
         }
     }
