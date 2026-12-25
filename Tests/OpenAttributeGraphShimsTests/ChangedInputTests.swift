@@ -176,6 +176,13 @@ private struct Pair {
     var second: Int
 }
 
+/// An external attribute whose body produces 100.
+private struct HundredBody: _AttributeBody {
+    static func _update(_: UnsafeMutableRawPointer, attribute _: AnyAttribute) {
+        withUnsafePointer(to: 100) { Graph.setOutputValue($0) }
+    }
+}
+
 @MainActor
 @Suite(.enabled(if: attributeGraphVendor == .oag))
 struct ChangedInputTests {
@@ -494,6 +501,23 @@ struct ChangedInputTests {
             }
             // A walk over all attributes is some 1000 times slower, so a busy machine does not fail this.
             #expect(cost() < small * 20)
+        }
+    }
+
+
+    @Test
+    func aValueSetAfterAnInvalidationStands() {
+        withSubgraph {
+            for value in [5, 100] {
+                let attribute: Attribute<Int> = withUnsafePointer(to: HundredBody()) { body in
+                    Attribute(body: body, value: nil, flags: .external) { HundredBody._update }
+                }
+                #expect(attribute.value == 100)
+                attribute.invalidateValue()
+                // The attribute keeps its value, so setting that one is no change.
+                #expect(attribute.setValue(value) == (value != 100))
+                #expect(attribute.value == value)
+            }
         }
     }
 }

@@ -248,6 +248,12 @@ TakenValue invalidate_value_locked(StoredAttribute *entry) {
     return taken;
 }
 
+// Called with attributeLock held. A value set from outside stands: a pending run of an external body, which an
+// invalidation asks for, must not replace it.
+void keep_set_value(StoredAttribute *entry) {
+    if (entry->external && !entry->updating) entry->needsEvaluation = false;
+}
+
 OAGAttribute create_offset_attribute(OAGAttribute attribute, uint64_t offset, std::optional<uint64_t> size,
                                      OAGAttribute defaultSource = OAGAttributeNil) {
     pthread_mutex_lock(&attributeLock);
@@ -619,8 +625,12 @@ bool OAGGraphSetValue(OAGAttribute attribute, const void *value, OAGTypeID type)
         pthread_mutex_lock(&attributeLock);
         place = find_value_place(attribute);
         // The value can be gone, or the attribute can have another source now.
-        if (place.owner != owner || (isPart && !owner->hasValue) ||
-            (isEqual && owner->hasValue && owner->generation == generation)) {
+        if (place.owner != owner || (isPart && !owner->hasValue)) {
+            pthread_mutex_unlock(&attributeLock);
+            return false;
+        }
+        if (isEqual && owner->hasValue && owner->generation == generation) {
+            keep_set_value(owner);
             pthread_mutex_unlock(&attributeLock);
             return false;
         }
@@ -631,6 +641,7 @@ bool OAGGraphSetValue(OAGAttribute attribute, const void *value, OAGTypeID type)
     metadata->vw_initializeWithCopy(reinterpret_cast<swift::OpaqueValue *>(place.address),
                                     reinterpret_cast<swift::OpaqueValue *>(const_cast<void *>(value)));
     owner->hasValue = true;
+    keep_set_value(owner);
     ++owner->generation;
     invalidateObservers(owner);
     pthread_mutex_unlock(&attributeLock);
