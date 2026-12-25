@@ -16,6 +16,15 @@
 using OAG::swift::field;
 using OAG::swift::metadata;
 
+// Swift 6.2 added isolated conformances. An older runtime lacks these functions, so they must not be required.
+namespace swift {
+extern "C" __attribute__((weak)) size_t swift_ConformanceExecutionContextSize;
+extern "C" __attribute__((weak)) const WitnessTable *swift_conformsToProtocolWithExecutionContext(
+    const Metadata *type, const ProtocolDescriptor *protocol, ConformanceExecutionContext *context);
+extern "C" __attribute__((weak)) bool swift_isInConformanceExecutionContext(
+    const Metadata *type, const ConformanceExecutionContext *context);
+}
+
 #define OAG_STRINGIFY_(x) #x
 #define OAG_STRINGIFY(x) OAG_STRINGIFY_(x)
 extern "C" const char equatable_descriptor __asm__(OAG_STRINGIFY(__USER_LABEL_PREFIX__) "$sSQMp");
@@ -203,6 +212,10 @@ void build_fields(Layout &layout, const std::vector<field> &fields) {
 }
 
 bool find_equatable(Layout &layout) {
+    if (&swift_conformsToProtocolWithExecutionContext == nullptr) {
+        layout.equatable = swift_conformsToProtocol(layout.type, &equatable_descriptor);
+        return layout.equatable != nullptr;
+    }
     std::vector<uintptr_t> context((swift_ConformanceExecutionContextSize + sizeof(uintptr_t) - 1) / sizeof(uintptr_t));
     layout.equatable = swift_conformsToProtocolWithExecutionContext(
         layout.type, reinterpret_cast<const ProtocolDescriptor *>(&equatable_descriptor),

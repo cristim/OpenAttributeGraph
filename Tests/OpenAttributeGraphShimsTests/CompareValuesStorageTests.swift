@@ -247,6 +247,8 @@ struct CompareValuesStorageTests {
     @Test
     @MainActor
     func isolatedConformance() {
+        // The runtime knows isolated conformances since Swift 6.2.
+        guard #available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *) else { return }
         let values = (MainOnly(1), MainOnly(2))
         let arrays = ([values.0], [values.1])
         func offMain() -> [Bool] {
