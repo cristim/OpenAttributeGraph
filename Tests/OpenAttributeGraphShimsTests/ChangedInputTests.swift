@@ -8,6 +8,8 @@ import Testing
 
 private final class Log {
     var changes: [[Bool]] = []
+    var anyChanged: [Bool] = []
+    var readsInput = true
     var runs = 0
 }
 
@@ -98,6 +100,80 @@ private struct DoubleRule: Rule {
     let source: Attribute<Int>
 
     var value: Int { source.value * 2 }
+}
+
+private struct AnyInputRule: StatefulRule {
+    typealias Value = Int
+
+    let included: Attribute<Int>
+    let excluded: Attribute<Int>
+    let trigger: Attribute<Int>
+    let log: Log
+
+    mutating func updateValue() {
+        log.anyChanged.append(Graph.anyInputsChanged(excluding: [excluded.identifier, trigger.identifier]))
+        value = trigger.value + excluded.value + included.value
+    }
+}
+
+/// Reads `input` only while `log.readsInput` is set.
+private struct SometimesReadingRule: StatefulRule {
+    typealias Value = Int
+
+    let input: Attribute<Int>
+    let trigger: Attribute<Int>
+    let log: Log
+
+    mutating func updateValue() {
+        log.anyChanged.append(Graph.anyInputsChanged(excluding: [trigger.identifier]))
+        value = trigger.value + (log.readsInput ? input.value : 0)
+    }
+}
+
+private struct SkippingRule: StatefulRule {
+    typealias Value = Int
+
+    let input: Attribute<Int>
+    let trigger: Attribute<Int>
+
+    mutating func updateValue() {
+        _ = trigger.value
+        if !hasValue || Graph.anyInputsChanged(excluding: [trigger.identifier]) {
+            value = input.value
+        }
+    }
+}
+
+private struct MixedReadsRule: StatefulRule {
+    typealias Value = Int
+
+    let input: Attribute<Int>
+    let trigger: Attribute<Int>
+    let log: Log
+
+    private var anyChanged: Bool { Graph.anyInputsChanged(excluding: [trigger.identifier]) }
+
+    mutating func updateValue() {
+        log.changes.append([anyChanged, input.changedValue().changed, anyChanged])
+        value = trigger.value
+    }
+}
+
+private struct CountingRule: Rule {
+    typealias Value = Int
+
+    let source: Attribute<Int>
+    let log: Log
+
+    var value: Int {
+        log.runs += 1
+        return source.value
+    }
+}
+
+private struct Pair {
+    var first: Int
+    var second: Int
 }
 
 @MainActor
@@ -213,6 +289,181 @@ struct ChangedInputTests {
             source.mutateBody(as: External<Int>.self, invalidating: true) { _ in }
             #expect(rule.value == 7)
             #expect(log.changes.last == [true, true])
+        }
+    }
+
+    @Test
+    func anyInputsChangedLeavesOutTheExcludedOnes() {
+        withSubgraph {
+            let log = Log()
+            let included = Attribute(value: 1)
+            let excluded = Attribute(value: 1)
+            let trigger = Attribute(value: 1)
+            let rule = Attribute(AnyInputRule(included: included, excluded: excluded, trigger: trigger, log: log))
+            _ = rule.value
+            log.anyChanged = []
+            trigger.value = 2
+            _ = rule.value
+            excluded.value = 2
+            _ = rule.value
+            included.value = 2
+            #expect(rule.value == 6)
+            trigger.value = 3
+            _ = rule.value
+            #expect(log.anyChanged == [false, false, true, false])
+        }
+    }
+
+    @Test
+    func anyInputsChangedSeesAChangeBehindAnotherRule() {
+        withSubgraph {
+            let log = Log()
+            let source = Attribute(value: 1)
+            let constant = Attribute(value: 0)
+            let rule = Attribute(AnyInputRule(included: Attribute(DoubleRule(source: source)), excluded: constant,
+                                              trigger: constant, log: log))
+            _ = rule.value
+            source.value = 2
+            #expect(rule.value == 4)
+            #expect(log.anyChanged.last == true)
+        }
+    }
+
+    @Test
+    func anyInputsChangedLeavesOutAnOffsetAttribute() {
+        withSubgraph {
+            let log = Log()
+            let pair = Attribute(value: Pair(first: 1, second: 2))
+            let included = Attribute(value: 0)
+            let second = pair[offset: { .of(&$0.second) }]
+            let rule = Attribute(AnyInputRule(included: included, excluded: second, trigger: second, log: log))
+            _ = rule.value
+            pair.value = Pair(first: 1, second: 5)
+            #expect(rule.value == 10)
+            #expect(log.anyChanged.last == false)
+        }
+    }
+
+    @Test
+    func anyInputsChangedSeesTheSiblingOfAnExcludedOffset() {
+        withSubgraph {
+            let log = Log()
+            let pair = Attribute(value: Pair(first: 1, second: 2))
+            let first = pair[offset: { .of(&$0.first) }]
+            let second = pair[offset: { .of(&$0.second) }]
+            let rule = Attribute(AnyInputRule(included: second, excluded: first, trigger: first, log: log))
+            _ = rule.value
+            pair.value = Pair(first: 1, second: 5)
+            #expect(rule.value == 7)
+            #expect(log.anyChanged.last == true)
+        }
+    }
+
+    @Test
+    func anyInputsChangedLeavesOutAnIndirectAttributeAndItsDependency() {
+        withSubgraph {
+            let log = Log()
+            let constant = Attribute(value: 0)
+            let dependencySource = Attribute(value: 0)
+            let indirect = IndirectAttribute(source: Attribute(value: 1))
+            indirect.identifier.indirectDependency = Attribute(DoubleRule(source: dependencySource)).identifier
+            let excluded = Attribute<Int>(identifier: indirect.identifier)
+            let rule = Attribute(AnyInputRule(included: constant, excluded: excluded, trigger: excluded, log: log))
+            _ = rule.value
+            dependencySource.value = 1
+            _ = rule.value
+            #expect(log.anyChanged.count == 2)
+            #expect(log.anyChanged.last == false)
+        }
+    }
+
+    // What a preference transform does: it reads its inputs only when one of them changed.
+    @Test
+    func anyInputsChangedSeesAChangeAfterAnUpdateThatSkippedTheInput() {
+        withSubgraph {
+            let input = Attribute(value: 1)
+            let trigger = Attribute(value: 1)
+            let rule = Attribute(SkippingRule(input: input, trigger: trigger))
+            #expect(rule.value == 1)
+            for value in 2 ... 3 {
+                trigger.value = value
+                _ = rule.value
+            }
+            input.value = 5
+            #expect(rule.value == 5)
+        }
+    }
+
+    @Test
+    func anyInputsChangedReportsAChangeOfAnAbandonedInputOnce() {
+        withSubgraph {
+            let log = Log()
+            let input = Attribute(value: 1)
+            let trigger = Attribute(value: 1)
+            let rule = Attribute(SometimesReadingRule(input: input, trigger: trigger, log: log))
+            _ = rule.value
+            log.readsInput = false
+            input.value = 2
+            _ = rule.value
+            trigger.value = 2
+            _ = rule.value
+            #expect(log.anyChanged.suffix(2) == [true, false])
+        }
+    }
+
+    @Test
+    func anyInputsChangedAgreesWithReadsBeforeAndAfterIt() {
+        withSubgraph {
+            let log = Log()
+            let input = Attribute(value: 1)
+            let trigger = Attribute(value: 1)
+            let rule = Attribute(MixedReadsRule(input: input, trigger: trigger, log: log))
+            _ = rule.value
+            input.value = 2
+            _ = rule.value
+            trigger.value = 2
+            _ = rule.value
+            #expect(log.changes.suffix(2) == [[true, true, true], [false, false, false]])
+        }
+    }
+
+    @Test
+    func anyInputsChangedDoesNotRunARuleOfAnInvalidatedSubgraph() {
+        withGraph { graph, subgraph in
+            let log = Log()
+            let inputLog = Log()
+            let source = Attribute(value: 1)
+            let trigger = Attribute(value: 1)
+            let child = Subgraph(graph: graph)
+            subgraph.addChild(child)
+            var input = source
+            child.apply { input = Attribute(CountingRule(source: source, log: inputLog)) }
+            let rule = Attribute(SometimesReadingRule(input: input, trigger: trigger, log: log))
+            _ = rule.value
+            child.invalidate()
+            log.readsInput = false
+            source.value = 2
+            trigger.value = 2
+            _ = rule.value
+            #expect(inputLog.runs == 1)
+            #expect(log.anyChanged.last == false)
+        }
+    }
+
+    @Test
+    func anyInputsChangedSeesAnAddedSignalOnce() {
+        withSubgraph {
+            let log = Log()
+            let signal = Attribute(type: Void.self)
+            let trigger = Attribute(value: 1)
+            let rule = Attribute(SometimesReadingRule(input: Attribute(value: 1), trigger: trigger, log: log))
+            rule.addInput(signal, token: 0)
+            _ = rule.value
+            signal.invalidateValue()
+            _ = rule.value
+            trigger.value = 2
+            _ = rule.value
+            #expect(log.anyChanged.suffix(2) == [true, false])
         }
     }
 }
