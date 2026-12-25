@@ -49,10 +49,24 @@ bool OAGGraphCurrentAttributeWasModified(void) {
 }
 
 namespace {
+// What a rule read. Offset attributes are told apart by their source and the bytes they cover, not by their id: a rule
+// can create a new one for the same member in every update.
+struct ReadKey {
+    OAGAttribute attribute;
+    uint64_t offset;
+    // kWhole when the attribute itself was read.
+    uint64_t size;
+
+    bool operator==(const ReadKey &other) const {
+        return attribute == other.attribute && offset == other.offset && size == other.size;
+    }
+};
+constexpr uint64_t kWhole = UINT64_MAX;
+
 struct ObservedGeneration {
     OAGAttribute owner;
     // What the owner read: the attribute itself, or one with an offset or an indirect one that leads to it.
-    OAGAttribute readAs;
+    ReadKey readAs;
     ObservedGeneration *next;
     // The generation of the input when the owner last read it, the update of that read, and the generation the
     // owner had read before that update.
@@ -117,6 +131,8 @@ struct StoredAttribute {
     std::vector<std::pair<StoredAttribute *, ObservedGeneration *>> inputs;
     // What OAGGraphGetAttributeInfo hands out; created on first use and kept for the life of the attribute.
     OAGAttributeType *typeInfo = nullptr;
+    // The number of bytes an offset attribute covers, 0 if it was created without one.
+    uint64_t size = 0;
 };
 
 pthread_mutex_t attributeLock = PTHREAD_MUTEX_INITIALIZER;
@@ -206,9 +222,24 @@ ValuePlace find_value_place(OAGAttribute attribute) {
 }
 
 // Called with attributeLock held.
-ObservedGeneration *findOrAddObserver(StoredAttribute *input, StoredAttribute *owner, OAGAttribute readAs) {
+ReadKey read_key(OAGAttribute attribute) {
+    ReadKey key{attribute, 0, kWhole};
+    // An indirect attribute (one with a default source) stands for itself, as its source can change.
+    for (auto *entry = findAttribute(attribute);
+         entry != nullptr && entry->parent != OAGAttributeNil && entry->defaultSource == OAGAttributeNil;
+         entry = findAttribute(entry->parent)) {
+        if (key.size == kWhole) key.size = entry->size;
+        key.offset += entry->offset;
+        key.attribute = entry->parent;
+    }
+    return key;
+}
+
+// Called with attributeLock held.
+ObservedGeneration *findOrAddObserver(StoredAttribute *input, StoredAttribute *owner, OAGAttribute attribute) {
+    const ReadKey readAs = read_key(attribute);
     auto **cursor = &input->observers;
-    while (*cursor != nullptr && ((*cursor)->owner != owner->id || (*cursor)->readAs != readAs)) {
+    while (*cursor != nullptr && ((*cursor)->owner != owner->id || !((*cursor)->readAs == readAs))) {
         cursor = &(*cursor)->next;
     }
     if (*cursor == nullptr) {
@@ -285,6 +316,7 @@ OAGAttribute create_offset_attribute(OAGAttribute attribute, uint64_t offset, st
     auto *entry = new StoredAttribute{0, nullptr, nullptr, false, 0,
                                       nullptr, nullptr, false, false, attribute, OAGAttributeNil, offset,
                                       0, nullptr, nullptr, nullptr, nullptr, defaultSource};
+    entry->size = size.value_or(0);
     registerAttribute(entry);
     pthread_mutex_unlock(&attributeLock);
     return entry->id;
@@ -797,9 +829,11 @@ bool OAGGraphAnyInputsChanged(const OAGAttribute *excluded_inputs, size_t count)
     auto *owner = findAttribute(updatingAttribute);
     std::vector<std::pair<StoredAttribute *, ObservedGeneration *>> inputs;
     if (owner != nullptr) {
+        std::vector<ReadKey> excluded;
+        for (size_t index = 0; index < count; ++index) excluded.push_back(read_key(excluded_inputs[index]));
         for (const auto &[entry, observer] : owner->inputs) {
             if (entry->subgraphInvalid) continue;
-            if (std::find(excluded_inputs, excluded_inputs + count, observer->readAs) != excluded_inputs + count) continue;
+            if (std::find(excluded.begin(), excluded.end(), observer->readAs) != excluded.end()) continue;
             inputs.emplace_back(entry, observer);
         }
     }

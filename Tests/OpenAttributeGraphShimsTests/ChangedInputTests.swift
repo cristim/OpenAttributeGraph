@@ -213,6 +213,21 @@ private struct OtherReader: StatefulRule {
     }
 }
 
+/// Reads the first field through an offset attribute that it creates anew in every update.
+private struct FreshOffsetRule: StatefulRule {
+    typealias Value = Int
+
+    let pair: Attribute<Pair>
+    let trigger: Attribute<Int>
+    let log: Log
+
+    mutating func updateValue() {
+        let first = pair[offset: { .of(&$0.first) }]
+        log.changes.append([first.changedValue().changed])
+        value = trigger.value
+    }
+}
+
 @MainActor
 @Suite(.enabled(if: attributeGraphVendor == .oag))
 struct ChangedInputTests {
@@ -589,6 +604,21 @@ struct ChangedInputTests {
             trigger.value = 2
             _ = rule.value
             #expect(log.anyChanged.suffix(2) == [true, false])
+        }
+    }
+
+
+    @Test
+    func aNewOffsetAttributeForTheSameFieldIsTheSameInput() {
+        withSubgraph {
+            let log = Log()
+            let pair = Attribute(value: Pair(first: 1, second: 2))
+            let trigger = Attribute(value: 1)
+            let rule = Attribute(FreshOffsetRule(pair: pair, trigger: trigger, log: log))
+            _ = rule.value
+            trigger.value = 2
+            _ = rule.value
+            #expect(log.changes == [[true], [false]])
         }
     }
 }
