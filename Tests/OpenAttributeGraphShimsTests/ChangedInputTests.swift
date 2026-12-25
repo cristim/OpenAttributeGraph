@@ -228,6 +228,19 @@ private struct FreshOffsetRule: StatefulRule {
     }
 }
 
+private struct PartSettingRule: StatefulRule {
+    typealias Value = Int
+
+    let part: Attribute<Int>
+    let log: Log
+
+    mutating func updateValue() {
+        log.runs += 1
+        _ = part.setValue(log.runs)
+        value = 0
+    }
+}
+
 @MainActor
 @Suite(.enabled(if: attributeGraphVendor == .oag))
 struct ChangedInputTests {
@@ -619,6 +632,22 @@ struct ChangedInputTests {
             trigger.value = 2
             _ = rule.value
             #expect(log.changes == [[true], [false]])
+        }
+    }
+
+
+    @Test
+    func settingAPartDoesNotMakeItAnInput() {
+        withSubgraph {
+            let pair = Attribute(value: Pair(first: 1, second: 2))
+            let logs = [Log(), Log()]
+            let first = Attribute(PartSettingRule(part: pair[offset: { .of(&$0.first) }], log: logs[0]))
+            let second = Attribute(PartSettingRule(part: pair[offset: { .of(&$0.second) }], log: logs[1]))
+            for _ in 0 ..< 8 {
+                _ = first.value
+                _ = second.value
+            }
+            #expect(logs.map(\.runs) == [1, 1])
         }
     }
 }

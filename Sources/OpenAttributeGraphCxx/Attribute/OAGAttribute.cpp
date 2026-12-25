@@ -651,9 +651,10 @@ bool OAGGraphSetValue(OAGAttribute attribute, const void *value, OAGTypeID type)
     auto *entry = findAttribute(attribute);
     const bool isPart = entry != nullptr && entry->parent != OAGAttributeNil;
     if (isPart) {
-        // Evaluates the source, which has to have a value for a part of it to be set.
+        // Evaluates the source, which has to have a value for a part of it to be set. Setting is not reading: a rule
+        // that sets a part does not depend on it.
         pthread_mutex_unlock(&attributeLock);
-        if (OAGGraphGetValue(attribute, 0, type).value == nullptr) return false;
+        if (get_value(attribute, OAGAttributeNil, 0, type).value == nullptr) return false;
         pthread_mutex_lock(&attributeLock);
     }
     ValuePlace place = find_value_place(attribute);
