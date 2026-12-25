@@ -81,7 +81,7 @@ public struct Attribute<Value> {
     ///
     /// - Parameter value: The initial value for the attribute
     public init(value: Value) {
-        self = withUnsafePointer(to: value) { valuePointer in
+        self = withValuePointer(to: value) { valuePointer in
             withUnsafePointer(to: External<Value>()) { bodyPointer in
                 Attribute(body: bodyPointer, value: valuePointer, flags: .external) {
                     External<Value>._update
