@@ -11,6 +11,7 @@ private final class Log {
     var anyChanged: [Bool] = []
     var readsInput = true
     var runs = 0
+    var reader: Attribute<Int>?
 }
 
 private struct TwoReadsRule: StatefulRule {
@@ -180,6 +181,35 @@ private struct Pair {
 private struct HundredBody: _AttributeBody {
     static func _update(_: UnsafeMutableRawPointer, attribute _: AnyAttribute) {
         withUnsafePointer(to: 100) { Graph.setOutputValue($0) }
+    }
+}
+
+/// Reads `log.reader`, which `OtherReader` makes it do, and gives its other input up once it hears no more of it.
+private struct GivingUpRule: StatefulRule {
+    typealias Value = Int
+
+    let input: Attribute<Int>
+    let trigger: Attribute<Int>
+    let log: Log
+
+    mutating func updateValue() {
+        log.runs += 1
+        let value = trigger.value
+        if Graph.anyInputsChanged(excluding: [trigger.identifier]) || !hasValue {
+            self.value = value + (log.readsInput ? input.value : 0)
+        }
+    }
+}
+
+private struct OtherReader: StatefulRule {
+    typealias Value = Int
+
+    let toggle: Attribute<Int>
+    let log: Log
+
+    mutating func updateValue() {
+        _ = toggle.value
+        value = log.reader?.value ?? 1
     }
 }
 
@@ -518,6 +548,47 @@ struct ChangedInputTests {
                 #expect(attribute.setValue(value) == (value != 100))
                 #expect(attribute.value == value)
             }
+        }
+    }
+
+
+    @Test
+    func anInputThatWasGivenUpStopsRunningTheRule() {
+        withSubgraph {
+            let log = Log()
+            let toggle = Attribute(value: 0)
+            let input = Attribute(OtherReader(toggle: toggle, log: log))
+            let rule = Attribute(GivingUpRule(input: input, trigger: Attribute(value: 1), log: log))
+            _ = rule.value
+            // The rule no longer reads its input, and the input now depends on the rule.
+            log.readsInput = false
+            log.reader = rule
+            toggle.value = 1
+            log.runs = 0
+            for _ in 0 ..< 8 {
+                _ = rule.value
+                _ = input.value
+            }
+            #expect(log.runs == 1)
+        }
+    }
+
+    // A later change of a given up input is not reported, also after a call that brought it up to date.
+    @Test
+    func anyInputsChangedForgetsAGivenUpInput() {
+        withSubgraph {
+            let log = Log()
+            let input = Attribute(value: 1)
+            let trigger = Attribute(value: 1)
+            let rule = Attribute(SometimesReadingRule(input: input, trigger: trigger, log: log))
+            _ = rule.value
+            log.readsInput = false
+            input.value = 2
+            _ = rule.value
+            input.value = 3
+            trigger.value = 2
+            _ = rule.value
+            #expect(log.anyChanged.suffix(2) == [true, false])
         }
     }
 }
