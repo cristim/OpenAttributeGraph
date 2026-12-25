@@ -19,6 +19,7 @@
 std::vector<OAGAttribute> OAGAttributesOfSubgraphs(const std::vector<OAGSubgraphRef> &subgraphs, OAGAttributeFlags flags,
                                                    bool onlyDirty);
 void OAGAttributesInvalidateSubgraph(OAGSubgraphRef subgraph);
+void OAGAttributesForgetSubgraph(OAGSubgraphRef subgraph);
 OAGTypeID OAGAttributeValueType(OAGAttribute attribute);
 
 namespace {
@@ -109,6 +110,7 @@ CFRuntimeClass &subgraph_type_id() {
         pthread_mutex_lock(&linksLock);
         links.erase(storage);
         pthread_mutex_unlock(&linksLock);
+        OAGAttributesForgetSubgraph(storage);
         auto subgraph = storage->subgraph;
         if (subgraph == nullptr) {
             return;

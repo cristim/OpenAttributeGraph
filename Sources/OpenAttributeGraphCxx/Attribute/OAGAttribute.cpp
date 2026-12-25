@@ -83,6 +83,9 @@ struct StoredAttribute {
     bool evaluated = false;
     // The subgraph of the attribute was invalidated: the attribute no longer takes part in subgraph updates.
     bool subgraphInvalid = false;
+    // The subgraph of the attribute was released. Attributes outlive their subgraph here, and a rule that still reads
+    // one must not be handed the freed subgraph (or a new one allocated at the same address).
+    bool subgraphReleased = false;
     // What OAGGraphGetAttributeInfo hands out; created on first use and kept for the life of the attribute.
     OAGAttributeType *typeInfo = nullptr;
 };
@@ -250,6 +253,17 @@ void OAGAttributesInvalidateSubgraph(OAGSubgraphRef subgraph) {
     pthread_mutex_lock(&attributeLock);
     for (auto *entry = attributes; entry != nullptr; entry = entry->next) {
         if (entry->subgraph == subgraph) entry->subgraphInvalid = true;
+    }
+    pthread_mutex_unlock(&attributeLock);
+}
+
+void OAGAttributesForgetSubgraph(OAGSubgraphRef subgraph) {
+    pthread_mutex_lock(&attributeLock);
+    for (auto *entry = attributes; entry != nullptr; entry = entry->next) {
+        if (entry->subgraph != subgraph) continue;
+        entry->subgraph = nullptr;
+        entry->subgraphInvalid = true;
+        entry->subgraphReleased = true;
     }
     pthread_mutex_unlock(&attributeLock);
 }
@@ -599,7 +613,8 @@ _Nullable OAGSubgraphRef OAGGraphGetAttributeSubgraph2(OAGAttribute attribute) {
     pthread_mutex_lock(&attributeLock);
     auto *entry = findAttribute(attribute);
     const OAGSubgraphRef subgraph = entry != nullptr ? entry->subgraph : nullptr;
-    const OAGAttribute parent = entry != nullptr ? entry->parent : OAGAttributeNil;
+    // An attribute whose subgraph was released has none, rather than the subgraph of the attribute it belongs to.
+    const OAGAttribute parent = entry != nullptr && !entry->subgraphReleased ? entry->parent : OAGAttributeNil;
     pthread_mutex_unlock(&attributeLock);
     return subgraph != nullptr || parent == OAGAttributeNil ? subgraph : OAGGraphGetAttributeSubgraph2(parent);
 }
