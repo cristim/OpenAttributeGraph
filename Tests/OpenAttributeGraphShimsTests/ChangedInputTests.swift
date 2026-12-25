@@ -529,6 +529,10 @@ struct ChangedInputTests {
             trigger.value = 2
             _ = rule.value
             #expect(log.anyChanged.suffix(2) == [true, false])
+            // It is never read, and stays an input all the same.
+            signal.invalidateValue()
+            _ = rule.value
+            #expect(log.anyChanged.last == true)
         }
     }
 
