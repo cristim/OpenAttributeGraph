@@ -290,14 +290,29 @@ void keep_set_value(StoredAttribute *entry) {
     if (entry->external && !entry->updating) entry->needsEvaluation = false;
 }
 
+// Called with attributeLock held. True if `entry` is `rule` or observes it, also through others.
+bool depends_on(StoredAttribute *entry, const StoredAttribute *rule) {
+    std::vector<StoredAttribute *> pending{entry};
+    std::unordered_set<StoredAttribute *> visited;
+    while (!pending.empty()) {
+        auto *next = pending.back();
+        pending.pop_back();
+        if (next == rule) return true;
+        if (!visited.insert(next).second) continue;
+        for (const auto &record : next->inputs) pending.push_back(record.first);
+    }
+    return false;
+}
+
 // Called with attributeLock held, after an evaluation of the rule. A rule that heard of a change of an input and did
-// not read it has given that input up: it is no longer one, so that the rule is not run again for it. Kept, such an
-// input can depend on the rule itself, and the two would make each other stale for ever.
+// not read it may have given that input up. It is dropped only if it depends on the rule: the two would make each other
+// stale for ever. Any other stays, as the rule may act on the change without reading.
 void drop_given_up_inputs(StoredAttribute *rule) {
     auto &inputs = rule->inputs;
     inputs.erase(std::remove_if(inputs.begin(), inputs.end(), [rule](const auto &record) {
         auto [input, observer] = record;
         if (observer->added || observer->heard != rule->update || observer->read == rule->update) return false;
+        if (!depends_on(input, rule)) return false;
         auto **cursor = &input->observers;
         while (*cursor != observer) cursor = &(*cursor)->next;
         *cursor = observer->next;
@@ -824,7 +839,7 @@ void OAGGraphWithUpdate(
 }
 
 // The inputs are those the rule read and those of OAGGraphAddInput: a rule whose inputs did not change may skip its
-// reads, and still has to hear of the next change. An input it gave up reports one change (drop_given_up_inputs).
+// reads, and still has to hear of the next change. drop_given_up_inputs has the exception.
 bool OAGGraphAnyInputsChanged(const OAGAttribute *excluded_inputs, size_t count) {
     pthread_mutex_lock(&attributeLock);
     auto *owner = findAttribute(updatingAttribute);

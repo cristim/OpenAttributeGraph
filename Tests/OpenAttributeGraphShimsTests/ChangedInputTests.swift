@@ -241,6 +241,39 @@ private struct PartSettingRule: StatefulRule {
     }
 }
 
+/// Reads its input only once, and counts the changes it hears of.
+private struct SeedRule: StatefulRule {
+    typealias Value = Int
+
+    let input: Attribute<Int>
+
+    mutating func updateValue() {
+        if !hasValue {
+            value = input.value
+        } else if Graph.anyInputsChanged(excluding: []) {
+            value += 1
+        }
+    }
+}
+
+private struct Nested {
+    var pair: Pair
+}
+
+/// Reads a member and, through another offset attribute, its first field, which starts at the same byte.
+private struct NestedFieldRule: StatefulRule {
+    typealias Value = Int
+
+    let pair: Attribute<Pair>
+    let first: Attribute<Int>
+    let log: Log
+
+    mutating func updateValue() {
+        log.anyChanged.append(Graph.anyInputsChanged(excluding: [first.identifier]))
+        value = pair.value.second + first.value
+    }
+}
+
 @MainActor
 @Suite(.enabled(if: attributeGraphVendor == .oag))
 struct ChangedInputTests {
@@ -579,6 +612,10 @@ struct ChangedInputTests {
                 // The attribute keeps its value, so setting that one is no change.
                 #expect(attribute.setValue(value) == (value != 100))
                 #expect(attribute.value == value)
+                // Also the kept value, which is not the body's, stands.
+                attribute.invalidateValue()
+                #expect(!attribute.setValue(value))
+                #expect(attribute.value == value)
             }
         }
     }
@@ -605,9 +642,8 @@ struct ChangedInputTests {
         }
     }
 
-    // A later change of a given up input is not reported, also after a call that brought it up to date.
     @Test
-    func anyInputsChangedForgetsAGivenUpInput() {
+    func anyInputsChangedReportsEveryChangeOfAnInputThatIsNoLongerRead() {
         withSubgraph {
             let log = Log()
             let input = Attribute(value: 1)
@@ -620,10 +656,9 @@ struct ChangedInputTests {
             input.value = 3
             trigger.value = 2
             _ = rule.value
-            #expect(log.anyChanged.suffix(2) == [true, false])
+            #expect(log.anyChanged.suffix(2) == [true, true])
         }
     }
-
 
     @Test
     func aNewOffsetAttributeForTheSameFieldIsTheSameInput() {
@@ -652,6 +687,35 @@ struct ChangedInputTests {
                 _ = second.value
             }
             #expect(logs.map(\.runs) == [1, 1])
+        }
+    }
+
+
+    @Test
+    func anyInputsChangedReportsEveryChangeToARuleThatDoesNotReadAgain() {
+        withSubgraph {
+            let input = Attribute(value: 1)
+            let rule = Attribute(SeedRule(input: input))
+            var seeds = [rule.value]
+            for value in 2 ... 6 {
+                input.value = value
+                seeds.append(rule.value)
+            }
+            #expect(seeds == [1, 2, 3, 4, 5, 6])
+        }
+    }
+
+    @Test
+    func excludingAFieldDoesNotExcludeTheMemberThatStartsWithIt() {
+        withSubgraph {
+            let log = Log()
+            let nested = Attribute(value: Nested(pair: Pair(first: 1, second: 2)))
+            let pair = nested[offset: { .of(&$0.pair) }]
+            let rule = Attribute(NestedFieldRule(pair: pair, first: pair[offset: { .of(&$0.first) }], log: log))
+            _ = rule.value
+            nested.value = Nested(pair: Pair(first: 1, second: 5))
+            #expect(rule.value == 6)
+            #expect(log.anyChanged.last == true)
         }
     }
 }
